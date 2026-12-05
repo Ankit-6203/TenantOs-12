@@ -1,3 +1,4 @@
+
 const dotenv = require("dotenv");
 
 dotenv.config();
@@ -14,7 +15,13 @@ const env = {
         process.env.CLIENT_ORIGIN || "http://localhost:5173",
 
     TENANT_BASE_DOMAIN:
-        process.env.TENANT_BASE_DOMAIN || "tenantos.com"
+        process.env.TENANT_BASE_DOMAIN || "tenantos.com",
+
+    JWT_ACCESS_SECRET:
+        process.env.JWT_ACCESS_SECRET || "",
+
+    JWT_ACCESS_EXPIRES_IN:
+        process.env.JWT_ACCESS_EXPIRES_IN || "15m"
 };
 
 if (
@@ -23,6 +30,13 @@ if (
     env.PORT > 65535
 ) {
     throw new Error("Invalid PORT configuration");
+}
+
+if (
+    env.NODE_ENV === "production" &&
+    !env.JWT_ACCESS_SECRET
+) {
+    throw new Error("JWT_ACCESS_SECRET is required in production");
 }
 
 module.exports = env;
