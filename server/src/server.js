@@ -1,8 +1,13 @@
+
 const express = require("express");
 const cors = require("cors");
 const helmet = require("helmet");
 
 const env = require("./config/env");
+const connectMasterDatabase = require("./config/database");
+
+// Register the Tenant model on the default Mongoose connection
+require("./models/Tenant");
 
 const apiRoutes = require("./routes");
 
@@ -22,31 +27,53 @@ app.use(
     })
 );
 
-// Parse JSON request bodies
+// JSON parsing
 app.use(express.json());
 
 // API routes
 app.use("/api", apiRoutes);
 
-// Handle unknown routes
+// 404 handling
 app.use(notFound);
 
-// Centralized error handler
+// Centralized error handling
 app.use(errorHandler);
 
-// Start server
-const startServer = () => {
-    app.listen(env.PORT, () => {
-        console.log("--------------------------------");
-        console.log("TenantOS Backend Started");
-        console.log("--------------------------------");
-        console.log(`Environment: ${env.NODE_ENV}`);
-        console.log(`Port: ${env.PORT}`);
-        console.log(
-            `Health: http://localhost:${env.PORT}/api/health`
+// Start application only after DB connection
+const startServer = async () => {
+    try {
+        await connectMasterDatabase();
+
+        const server = app.listen(env.PORT, () => {
+            console.log("--------------------------------");
+            console.log("TenantOS Backend Started");
+            console.log("--------------------------------");
+            console.log(`Environment: ${env.NODE_ENV}`);
+            console.log(`Port: ${env.PORT}`);
+            console.log(
+                `Health: http://localhost:${env.PORT}/api/health`
+            );
+            console.log("--------------------------------");
+        });
+
+        return server;
+
+    } catch (error) {
+        console.error(
+            "TenantOS startup failed:",
+            error.message
         );
-        console.log("--------------------------------");
-    });
+
+        process.exit(1);
+    }
 };
 
-startServer();
+// Allow importing app without automatically starting server
+if (require.main === module) {
+    startServer();
+}
+
+module.exports = {
+    app,
+    startServer
+};
