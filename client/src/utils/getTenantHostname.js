@@ -1,10 +1,9 @@
-
 function getTenantHostname() {
   const hostname = window.location.hostname.toLowerCase();
 
   // Local development: acme.localhost
   if (hostname.endsWith(".localhost")) {
-    return hostname.replace(".localhost", "");
+    return hostname;
   }
 
   // Production: acme.tenantos.com
@@ -15,7 +14,7 @@ function getTenantHostname() {
       return null;
     }
 
-    return subdomain;
+    return hostname;
   }
 
   // Main website or unsupported hostname
