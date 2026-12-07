@@ -1,4 +1,3 @@
-
 const express = require("express");
 
 const {
@@ -7,12 +6,11 @@ const {
 
 const router = express.Router();
 
-// Temporary endpoint to verify tenant resolution.
-router.get("/info", tenantResolver, (req, res) => {
+// Resolve tenant using the supplied hostname.
+router.get("/resolve", tenantResolver, (req, res) => {
     res.status(200).json({
         success: true,
         message: "Tenant resolved successfully",
-
         data: {
             tenantId: req.tenant.tenantId,
             companyName: req.tenant.companyName,

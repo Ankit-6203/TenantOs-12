@@ -29,7 +29,10 @@ export function TenantProvider({ children }) {
         }
 
         setTenant(result.data);
+        setError("");
       } catch (err) {
+        console.error("Tenant loading failed:", err);
+
         setError(
           err.response?.data?.message ||
           err.message ||

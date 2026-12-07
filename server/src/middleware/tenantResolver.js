@@ -1,28 +1,22 @@
-
 const env = require("../config/env");
 
 const {
     findTenantBySubdomain
 } = require("../services/tenant.service");
 
-// Create a consistent error for the central error handler.
 const createHttpError = (statusCode, code, message) => {
     const error = new Error(message);
     error.statusCode = statusCode;
     error.code = code;
-
     return error;
 };
 
-// Read hostname from the configured source.
 const getRequestHostname = (req) => {
-    const source = env.TENANT_HOST_SOURCE;
-
-    if (source === "header") {
+    if (env.TENANT_HOST_SOURCE === "header") {
         return req.get("X-Tenant-Host");
     }
 
-    if (source === "request") {
+    if (env.TENANT_HOST_SOURCE === "request") {
         return req.hostname;
     }
 
@@ -33,12 +27,8 @@ const getRequestHostname = (req) => {
     );
 };
 
-// Validate hostname and extract its tenant subdomain.
 const extractTenantSubdomain = (rawHostname) => {
-    if (
-        typeof rawHostname !== "string" ||
-        !rawHostname.trim()
-    ) {
+    if (typeof rawHostname !== "string" || !rawHostname.trim()) {
         throw createHttpError(
             400,
             "INVALID_HOSTNAME",
@@ -51,16 +41,7 @@ const extractTenantSubdomain = (rawHostname) => {
         .toLowerCase()
         .replace(/\.$/, "");
 
-    const baseDomain = env.TENANT_BASE_DOMAIN
-        .trim()
-        .toLowerCase()
-        .replace(/\.$/, "");
-
-    if (
-        !baseDomain ||
-        hostname.includes("://") ||
-        /[\/\\?#@:,\s]/.test(hostname)
-    ) {
+    if (hostname.includes("://") || /[\/\\?#@:,\s]/.test(hostname)) {
         throw createHttpError(
             400,
             "INVALID_HOSTNAME",
@@ -68,32 +49,24 @@ const extractTenantSubdomain = (rawHostname) => {
         );
     }
 
-    // Root domain does not identify a tenant.
-    if (hostname === baseDomain) {
-        throw createHttpError(
-            400,
-            "NO_TENANT_SUBDOMAIN",
-            "No tenant subdomain was provided"
-        );
-    }
+    const baseDomains = env.TENANT_BASE_DOMAINS || [
+        env.TENANT_BASE_DOMAIN
+    ];
 
-    const domainSuffix = `.${baseDomain}`;
+    const matchedDomain = baseDomains.find((domain) =>
+        hostname.endsWith(`.${domain}`)
+    );
 
-    // Ensure the hostname belongs to TenantOS.
-    if (!hostname.endsWith(domainSuffix)) {
+    if (!matchedDomain) {
         throw createHttpError(
             400,
             "INVALID_HOSTNAME",
-            "Hostname does not belong to the configured tenant domain"
+            "Hostname does not belong to a configured tenant domain"
         );
     }
 
-    const subdomain = hostname.slice(
-        0,
-        -domainSuffix.length
-    );
+    const subdomain = hostname.slice(0, -(matchedDomain.length + 1));
 
-    // Support exactly one tenant subdomain.
     if (
         subdomain.includes(".") ||
         !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(subdomain) ||
@@ -109,21 +82,12 @@ const extractTenantSubdomain = (rawHostname) => {
     return subdomain;
 };
 
-// Main Express tenant resolution middleware.
 const tenantResolver = async (req, res, next) => {
     try {
-        // 1. Get incoming hostname.
         const rawHostname = getRequestHostname(req);
+        const subdomain = extractTenantSubdomain(rawHostname);
+        const tenant = await findTenantBySubdomain(subdomain);
 
-        // 2. Validate and extract subdomain.
-        const subdomain =
-            extractTenantSubdomain(rawHostname);
-
-        // 3. Search master database.
-        const tenant =
-            await findTenantBySubdomain(subdomain);
-
-        // 4. Check whether tenant exists.
         if (!tenant) {
             throw createHttpError(
                 404,
@@ -132,7 +96,6 @@ const tenantResolver = async (req, res, next) => {
             );
         }
 
-        // 5. Check tenant status.
         if (tenant.status !== "active") {
             throw createHttpError(
                 403,
@@ -141,16 +104,13 @@ const tenantResolver = async (req, res, next) => {
             );
         }
 
-        // 6. Attach tenant to request.
         req.tenant = tenant;
 
         console.log(
             `Tenant resolved successfully: ${tenant.subdomain}`
         );
 
-        // 7. Continue to the next middleware/controller.
         next();
-
     } catch (error) {
         next(error);
     }
