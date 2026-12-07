@@ -1,3 +1,4 @@
+
 const env = require("../config/env");
 
 const errorHandler = (err, req, res, next) => {
@@ -7,6 +8,7 @@ const errorHandler = (err, req, res, next) => {
 
     const response = {
         success: false,
+        code: err.code || "INTERNAL_SERVER_ERROR",
         message:
             statusCode === 500 && env.NODE_ENV === "production"
                 ? "Internal server error"

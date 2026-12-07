@@ -17,6 +17,9 @@ const env = {
     TENANT_BASE_DOMAIN:
         process.env.TENANT_BASE_DOMAIN || "tenantos.com",
 
+    TENANT_HOST_SOURCE:
+        process.env.TENANT_HOST_SOURCE || "header",
+
     JWT_ACCESS_SECRET:
         process.env.JWT_ACCESS_SECRET || "",
 
