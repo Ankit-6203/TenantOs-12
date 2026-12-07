@@ -5,6 +5,7 @@ const helmet = require("helmet");
 const env = require("./config/env");
 const connectMasterDatabase = require("./config/database");
 
+// Register the Tenant model
 require("./models/Tenant");
 
 const apiRoutes = require("./routes");
@@ -15,7 +16,7 @@ const app = express();
 
 app.use(helmet());
 
-// Allow configured frontend origins and local tenant origins.
+// Allow configured production origins and local tenant origins.
 const allowedOrigins = env.CLIENT_ORIGIN
     .split(",")
     .map((origin) => origin.trim())
@@ -36,6 +37,22 @@ app.use(
 
             return callback(new Error("Origin not allowed by CORS"));
         },
+
+        methods: [
+            "GET",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE",
+            "OPTIONS"
+        ],
+
+        allowedHeaders: [
+            "Content-Type",
+            "Authorization",
+            "X-Tenant-Host"
+        ],
+
         credentials: true
     })
 );
