@@ -1,18 +1,22 @@
-const express = require('express');
+const express = require("express");
 
-const tenantRoutes = require('./tenant.routes');
+const tenantRoutes = require("./tenant.routes");
+const authRoutes = require("./auth.routes");
 
 const router = express.Router();
 
-// Public health check - no tenant resolution required.
-router.get('/health', (req, res) => {
+// Public health check.
+router.get("/health", (req, res) => {
     res.status(200).json({
         success: true,
-        message: 'TenantOS backend is running'
+        message: "TenantOS backend is running"
     });
 });
 
-// Tenant-specific routes.
-router.use('/tenant', tenantRoutes);
+// Tenant routes.
+router.use("/tenant", tenantRoutes);
+
+// Authentication routes.
+router.use("/auth", authRoutes);
 
 module.exports = router;
