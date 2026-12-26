@@ -5,6 +5,7 @@ const authRoutes = require("./auth.routes");
 const roleRoutes = require("./role.routes");
 const invitationRoutes = require("./invitation.routes");
 const userRoutes = require("./user.routes");
+const featureRoutes = require("./feature.routes");
 
 const router = express.Router();
 
@@ -28,5 +29,6 @@ router.use("/roles", roleRoutes);
 // Tenant-scoped invitation lifecycle.
 router.use("/invitations", invitationRoutes);
 router.use("/users", userRoutes);
+router.use("/features", featureRoutes);
 
 module.exports = router;
