@@ -290,36 +290,133 @@ describe("Billing Routes Integration (/api/billing)", () => {
         };
 
         mongoose.connection.collection = (name) => {
-            if (name !== "tenant_billing") {
-                throw new Error(`Unexpected master collection access: ${name}`);
-            }
-            return {
-                indexes: async () => [
-                    { key: { _id: 1 } },
-                    { key: { tenantId: 1 }, unique: true }
-                ],
-                findOne: async (query) => {
-                    const doc = billingStore.get(query.tenantId);
-                    return doc ? { ...doc } : null;
-                },
-                updateOne: async (filter, update, opts = {}) => {
-                    const existing = billingStore.get(filter.tenantId);
-                    if (!existing) {
-                        if (!opts.upsert) return { matchedCount: 0 };
-                        billingStore.set(filter.tenantId, {
-                            ...(update.$setOnInsert || {}),
-                            ...(update.$set || {})
-                        });
-                        return { matchedCount: 0, upsertedCount: 1 };
-                    }
-                    billingStore.set(filter.tenantId, {
-                        ...existing,
-                        ...(update.$set || {})
-                    });
-                    return { matchedCount: 1, modifiedCount: 1 };
+    if (name !== "tenant_billing") {
+        throw new Error(
+            `Unexpected master collection access: ${name}`
+        );
+    }
+
+    const handle = {
+        indexes: async () => [
+            { key: { _id: 1 } },
+            { key: { tenantId: 1 }, unique: true }
+        ],
+
+        findOne: async (query) => {
+            const doc = billingStore.get(query.tenantId);
+
+            return doc ? { ...doc } : null;
+        },
+
+        updateOne: async (filter, update, opts = {}) => {
+            const existing = billingStore.get(filter.tenantId);
+
+            if (!existing) {
+                if (!opts.upsert) {
+                    return {
+                        matchedCount: 0,
+                        modifiedCount: 0
+                    };
                 }
+
+                const created = {
+                    ...(update.$setOnInsert || {}),
+                    ...(update.$set || {})
+                };
+
+                billingStore.set(filter.tenantId, created);
+
+                return {
+                    matchedCount: 0,
+                    upsertedCount: 1
+                };
+            }
+
+            // Preserve an existing Stripe customer mapping.
+            if (filter.$or && existing.stripeCustomerId) {
+                if (opts.upsert) {
+                    const error = new Error(
+                        "Duplicate tenant billing record"
+                    );
+
+                    error.code = 11000;
+                    error.keyPattern = { tenantId: 1 };
+
+                    throw error;
+                }
+
+                return {
+                    matchedCount: 0,
+                    modifiedCount: 0
+                };
+            }
+
+            billingStore.set(filter.tenantId, {
+                ...existing,
+                ...(update.$set || {})
+            });
+
+            return {
+                matchedCount: 1,
+                modifiedCount: 1
             };
-        };
+        },
+
+        findOneAndUpdate: async (
+            filter,
+            update,
+            opts = {}
+        ) => {
+            const existing = billingStore.get(filter.tenantId);
+
+            const previous = existing
+                ? { ...existing }
+                : null;
+
+            const result = await handle.updateOne(
+                filter,
+                update,
+                opts
+            );
+
+            const matched =
+                result.matchedCount > 0 ||
+                result.upsertedCount > 0;
+
+            if (!matched) {
+                return opts.includeResultMetadata
+                    ? { value: null, ok: 1 }
+                    : null;
+            }
+
+            const current = billingStore.get(filter.tenantId);
+
+            const returnAfter =
+                opts.returnDocument === "after" ||
+                opts.returnOriginal === false ||
+                opts.new === true;
+
+            const document = returnAfter
+                ? (current ? { ...current } : null)
+                : previous;
+
+            if (opts.includeResultMetadata) {
+                return {
+                    value: document,
+                    ok: 1,
+                    lastErrorObject: {
+                        updatedExisting:
+                            result.matchedCount > 0
+                    }
+                };
+            }
+
+            return document;
+        }
+    };
+
+    return handle;
+};
 
         Tenant.findOne = (query = {}) => ({
             select: () => ({

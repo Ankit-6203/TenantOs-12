@@ -20,54 +20,162 @@ const {
 
 function createMockBillingConnection(initialRecords = [], options = {}) {
     const store = new Map(
-        initialRecords.map((record) => [record.tenantId, { ...record }])
+        initialRecords.map((record) => [
+            record.tenantId,
+            { ...record }
+        ])
     );
 
     const conn = mongoose.createConnection();
-    Object.defineProperty(conn, "readyState", { value: 1, configurable: true });
-    Object.defineProperty(conn, "name", { value: "tenantos_master", configurable: true });
 
-    const defaultIndexes = [{ key: { _id: 1 } }, { key: { tenantId: 1 }, unique: true }];
-    const indexesList = options.indexes !== undefined ? options.indexes : defaultIndexes;
+    Object.defineProperty(conn, "readyState", {
+        value: 1,
+        configurable: true
+    });
+
+    Object.defineProperty(conn, "name", {
+        value: "tenantos_master",
+        configurable: true
+    });
+
+    const defaultIndexes = [
+        { key: { _id: 1 } },
+        { key: { tenantId: 1 }, unique: true }
+    ];
+
+    const indexesList =
+        options.indexes !== undefined
+            ? options.indexes
+            : defaultIndexes;
 
     conn.collection = (name) => {
         if (name !== "tenant_billing") {
-            throw new Error(`Unexpected collection lookup: ${name}`);
+            throw new Error(
+                `Unexpected collection lookup: ${name}`
+            );
         }
 
         const handle = {
             findOne: async (query) => {
                 const match = store.get(query.tenantId);
+
                 return match ? { ...match } : null;
             },
+
             updateOne: async (filter, update, opts = {}) => {
                 if (typeof options.onUpdateOne === "function") {
-                    await options.onUpdateOne(filter, update, opts, store);
+                    await options.onUpdateOne(
+                        filter,
+                        update,
+                        opts,
+                        store
+                    );
                 }
 
                 const current = store.get(filter.tenantId);
+
                 if (!current) {
                     if (!opts.upsert) {
-                        return { matchedCount: 0, modifiedCount: 0 };
+                        return {
+                            matchedCount: 0,
+                            modifiedCount: 0
+                        };
                     }
+
                     const created = {
                         ...(update.$setOnInsert || {}),
                         ...(update.$set || {})
                     };
+
                     store.set(filter.tenantId, created);
-                    return { matchedCount: 0, upsertedCount: 1 };
+
+                    return {
+                        matchedCount: 0,
+                        upsertedCount: 1
+                    };
                 }
 
                 if (filter.$or && current.stripeCustomerId) {
-                    return { matchedCount: 0, modifiedCount: 0 };
+                    if (opts.upsert) {
+                        const error = new Error(
+                            "Duplicate tenant billing record"
+                        );
+
+                        error.code = 11000;
+                        error.keyPattern = { tenantId: 1 };
+
+                        throw error;
+                    }
+
+                    return {
+                        matchedCount: 0,
+                        modifiedCount: 0
+                    };
                 }
 
                 const nextDoc = {
                     ...current,
                     ...(update.$set || {})
                 };
+
                 store.set(filter.tenantId, nextDoc);
-                return { matchedCount: 1, modifiedCount: 1 };
+
+                return {
+                    matchedCount: 1,
+                    modifiedCount: 1
+                };
+            },
+
+            findOneAndUpdate: async (
+                filter,
+                update,
+                opts = {}
+            ) => {
+                const previous = store.get(filter.tenantId);
+
+                const previousDocument = previous
+                    ? { ...previous }
+                    : null;
+
+                const result = await handle.updateOne(
+                    filter,
+                    update,
+                    opts
+                );
+
+                const wasModified =
+                    result.matchedCount > 0 ||
+                    result.upsertedCount > 0;
+
+                if (!wasModified) {
+                    return opts.includeResultMetadata
+                        ? { value: null, ok: 1 }
+                        : null;
+                }
+
+                const current = store.get(filter.tenantId);
+
+                const returnAfter =
+                    opts.returnDocument === "after" ||
+                    opts.returnOriginal === false ||
+                    opts.new === true;
+
+                const document = returnAfter
+                    ? (current ? { ...current } : null)
+                    : previousDocument;
+
+                if (opts.includeResultMetadata) {
+                    return {
+                        value: document,
+                        ok: 1,
+                        lastErrorObject: {
+                            updatedExisting:
+                                result.matchedCount > 0
+                        }
+                    };
+                }
+
+                return document;
             }
         };
 
@@ -80,6 +188,8 @@ function createMockBillingConnection(initialRecords = [], options = {}) {
 
     return { conn, store };
 }
+
+    
 
 const baseTestEnv = {
     NODE_ENV: "test",
