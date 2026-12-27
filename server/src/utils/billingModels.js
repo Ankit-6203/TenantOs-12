@@ -1,4 +1,6 @@
 const TenantUsageSchema = require("../models/TenantUsage");
+const TenantBillingSchema = require("../models/TenantBilling");
+const UsageSyncLogSchema = require("../models/UsageSyncLog");
 
 const {
     MASTER_DATABASE_NAME
@@ -20,20 +22,52 @@ function assertMasterDatabaseConnection(connection) {
     return connection;
 }
 
-function getTenantUsageModel(connection) {
+function getMasterModel(connection, modelName, schema) {
     const masterConnection =
         assertMasterDatabaseConnection(connection);
 
     return (
-        masterConnection.models.TenantUsage ||
-        masterConnection.model(
-            "TenantUsage",
-            TenantUsageSchema
-        )
+        masterConnection.models[modelName] ||
+        masterConnection.model(modelName, schema)
     );
+}
+
+function getTenantUsageModel(connection) {
+    return getMasterModel(
+        connection,
+        "TenantUsage",
+        TenantUsageSchema
+    );
+}
+
+function getTenantBillingModel(connection) {
+    return getMasterModel(
+        connection,
+        "TenantBilling",
+        TenantBillingSchema
+    );
+}
+
+function getUsageSyncLogModel(connection) {
+    return getMasterModel(
+        connection,
+        "UsageSyncLog",
+        UsageSyncLogSchema
+    );
+}
+
+function getBillingModels(connection) {
+    return {
+        TenantUsage: getTenantUsageModel(connection),
+        TenantBilling: getTenantBillingModel(connection),
+        UsageSyncLog: getUsageSyncLogModel(connection)
+    };
 }
 
 module.exports = {
     assertMasterDatabaseConnection,
-    getTenantUsageModel
+    getTenantUsageModel,
+    getTenantBillingModel,
+    getUsageSyncLogModel,
+    getBillingModels
 };

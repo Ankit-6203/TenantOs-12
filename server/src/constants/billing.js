@@ -21,7 +21,14 @@ const MASTER_DATABASE_NAME = "tenantos_master";
 
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
+const SUBSCRIPTION_STATUSES = Object.freeze(["none", "incomplete", "incomplete_expired", "trialing", "active", "past_due", "canceled", "unpaid", "paused"]);
+const SYNC_LOG_STATUSES = Object.freeze(["processing", "success", "failed"]);
+const SYNC_FAILURE_TYPES = Object.freeze(["retryable", "permanent", "uncertain"]);
+
 module.exports = {
+    SUBSCRIPTION_STATUSES,
+    SYNC_LOG_STATUSES,
+    SYNC_FAILURE_TYPES,
     USAGE_METRICS,
     USAGE_SYNC_STATUS,
     VALID_USAGE_METRICS,
