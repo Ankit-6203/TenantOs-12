@@ -251,3 +251,96 @@
   font: inherit;
   font-size: 12px;
 }
+
+/* Week 4 - Billing page */
+.tb-billing {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.tb-billing-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.tb-billing-card,
+.tb-billing-section {
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--border-color, #e5e7eb);
+  border-radius: 16px;
+  background: var(--card-bg, #fff);
+}
+
+.tb-billing-card-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-muted, #64748b);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tb-billing-card h3 {
+  margin: 18px 0 6px;
+  color: var(--text-primary, #172033);
+  font-size: 22px;
+}
+
+.tb-billing-card p,
+.tb-billing-empty p {
+  margin: 0;
+  color: var(--text-muted, #64748b);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.tb-billing-section {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.tb-billing-section-heading h3 {
+  margin: 6px 0 0;
+  color: var(--text-primary, #172033);
+  font-size: 18px;
+}
+
+.tb-billing-empty {
+  min-height: 160px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  border: 1px dashed var(--border-color, #cbd5e1);
+  border-radius: 12px;
+  color: var(--text-muted, #64748b);
+  text-align: center;
+}
+
+.tb-billing-empty strong {
+  color: var(--text-primary, #172033);
+  font-size: 14px;
+}
+
+@media (max-width: 1000px) {
+  .tb-billing-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .tb-billing-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .tb-billing-card,
+  .tb-billing-section {
+    padding: 16px;
+  }
+}
