@@ -79,7 +79,20 @@ const ERROR_MESSAGES = {
     INVITATION_ALREADY_EXISTS: "A pending invitation already exists for this email",
     INVITATION_EMAIL_MISMATCH: "Email address does not match this invitation",
     INVALID_FEATURE_KEY: "Feature key must exist in the centralized feature catalogue",
-    AUDIT_LOG_IMMUTABLE: "Audit log records are immutable and cannot be modified or deleted"
+    AUDIT_LOG_IMMUTABLE: "Audit log records are immutable and cannot be modified or deleted",
+    BILLING_VALIDATION_ERROR: "Invalid billing request parameters",
+    BILLING_INVALID_DATE_RANGE: "Invalid billing usage date range",
+    BILLING_INVALID_PLAN: "Invalid billing plan; expected starter, pro, or enterprise",
+    BILLING_PLAN_NOT_CONFIGURED: "Selected billing plan is not configured",
+    BILLING_INVALID_REDIRECT_URL: "Billing redirect URL is invalid or not allowed",
+    BILLING_CUSTOMER_NOT_FOUND: "No billing customer record exists for this tenant",
+    BILLING_STRIPE_NOT_CONFIGURED: "Stripe billing is not configured on the server",
+    BILLING_STRIPE_TEST_MODE_REQUIRED: "Stripe test mode configuration is required",
+    BILLING_STRIPE_UNAVAILABLE: "Billing provider is temporarily unavailable",
+    BILLING_CHECKOUT_IN_PROGRESS: "A billing checkout session request is already in progress for this tenant",
+    BILLING_SUBSCRIPTION_ALREADY_ACTIVE: "Tenant already has an active subscription; use the billing portal to manage it",
+    BILLING_SUBSCRIPTION_REQUIRES_PORTAL: "Existing tenant subscription must be managed or resolved through the billing portal",
+    BILLING_DATABASE_INDEX_REQUIRED: "Billing storage uniqueness index is not deployed"
 };
 
 const isTimeoutError = (err) => {

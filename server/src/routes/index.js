@@ -7,6 +7,7 @@ const invitationRoutes = require("./invitationRoutes");
 const userRoleRoutes = require("./userRoleRoutes");
 const featureRoutes = require("./featureRoutes");
 const permissionRoutes = require("./permissionRoutes");
+const billingRoutes = require("./billingRoutes");
 
 const router = express.Router();
 
@@ -30,5 +31,8 @@ router.use("/invitations", invitationRoutes);
 router.use("/users", userRoleRoutes);
 router.use("/features", featureRoutes);
 router.use("/permissions", permissionRoutes);
+
+// Usage aggregation and billing routes (excluded from billable API counting).
+router.use("/billing", billingRoutes);
 
 module.exports = router;
