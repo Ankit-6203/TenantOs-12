@@ -65,6 +65,18 @@ const env = {
     JWT_ACCESS_SECRET: process.env.JWT_ACCESS_SECRET || "",
     JWT_ACCESS_EXPIRES_IN: process.env.JWT_ACCESS_EXPIRES_IN || "15m",
 
+    STRIPE_SECRET_KEY: (process.env.STRIPE_SECRET_KEY || "").trim(),
+    STRIPE_SUCCESS_URL: (process.env.STRIPE_SUCCESS_URL || "").trim(),
+    STRIPE_CANCEL_URL: (process.env.STRIPE_CANCEL_URL || "").trim(),
+    STRIPE_PORTAL_RETURN_URL: (process.env.STRIPE_PORTAL_RETURN_URL || "").trim(),
+    STRIPE_PRICE_STARTER: (process.env.STRIPE_PRICE_STARTER || "").trim(),
+    STRIPE_PRICE_PRO: (process.env.STRIPE_PRICE_PRO || "").trim(),
+    STRIPE_PRICE_ENTERPRISE: (process.env.STRIPE_PRICE_ENTERPRISE || "").trim(),
+    STRIPE_API_BASE_URL: (process.env.STRIPE_API_BASE_URL || "https://api.stripe.com").trim(),
+    STRIPE_TIMEOUT_MS: readInteger(
+        "STRIPE_TIMEOUT_MS", 10000, 1000, 60000
+    ),
+
     TENANT_MAX_CONNECTIONS: readInteger(
         "TENANT_MAX_CONNECTIONS", 20, 1, 100
     ),
