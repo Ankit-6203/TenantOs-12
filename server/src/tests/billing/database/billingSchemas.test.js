@@ -1,0 +1,24 @@
+const { test, after } = require("node:test");
+const assert = require("node:assert/strict");
+const mongoose = require("mongoose");
+const billingSchema = require("../../../models/TenantBilling");
+const syncSchema = require("../../../models/UsageSyncLog");
+const helpers = require("../../../utils/billingModels");
+const conn = mongoose.createConnection();
+const Billing = conn.model("TenantBilling", billingSchema);
+const Log = conn.model("UsageSyncLog", syncSchema);
+const bill = (x = {}) => new Billing({ tenantId: "tenant_acme", stripeCustomerId: "cus_acme_123", ...x });
+const log = (x = {}) => new Log({ tenantId: "tenant_acme", usageRecordId: new mongoose.Types.ObjectId(), metric: "api_requests", quantity: 10, periodStart: new Date("2026-12-26T00:00:00Z"), periodEnd: new Date("2026-12-27T00:00:00Z"), attemptCount: 1, idempotencyKey: "batch-test", claimToken: "claim-test", attemptedAt: new Date("2026-12-27T01:00:00Z"), ...x });
+async function invalid(doc, field) { await assert.rejects(doc.validate(), e => Boolean(e.errors?.[field])); }
+test("Customer-only account matches existing store", async () => { const b = bill(); await b.validate(); assert.equal(b.subscriptionStatus, "none"); });
+test("Active subscription with interval metadata", async () => bill({ subscriptionStatus: "active", stripeSubscriptionId: "sub_acme_123", stripePriceId: "price_pro_test", billingPeriodStart: new Date("2026-12-01T14:30:00Z"), billingPeriodEnd: new Date("2027-01-01T14:30:00Z"), billingInterval: "month", billingIntervalCount: 1, billingCycleAnchorDay: 1 }).validate());
+for (const [name, data, field] of [["invalid tenant", {tenantId:""}, "tenantId"], ["invalid customer", {stripeCustomerId:"bad"}, "stripeCustomerId"], ["invalid status", {subscriptionStatus:"bad"}, "subscriptionStatus"], ["missing period end", {billingPeriodStart:new Date()}, "billingPeriodEnd"], ["active without subscription", {subscriptionStatus:"active"}, "stripeSubscriptionId"], ["invalid anchor", {billingCycleAnchorDay:32}, "billingCycleAnchorDay"], ["fractional interval", {billingIntervalCount:1.5}, "billingIntervalCount"]]) test(name, () => invalid(bill(data), field));
+test("Billing unique indexes", () => { for (const n of ["unique_tenant_billing", "unique_stripe_customer", "unique_stripe_subscription"]) assert.equal(billingSchema.indexes().find(([,o]) => o.name === n)[1].unique, true); });
+test("Processing attempt valid", () => log().validate());
+test("Successful attempt valid", () => log({status:"success", stripeEventId:"event_test", completedAt:new Date("2026-12-27T01:01:00Z")}).validate());
+test("Failed attempt valid", () => log({status:"failed", failureType:"uncertain", errorCode:"UNKNOWN_OUTCOME"}).validate());
+for (const [name,data,field] of [["missing usage reference",{usageRecordId:null},"usageRecordId"],["invalid quantity",{quantity:0},"quantity"],["invalid attempt",{attemptCount:0},"attemptCount"],["missing key",{idempotencyKey:""},"idempotencyKey"],["missing claim token",{claimToken:""},"claimToken"],["invalid window",{periodEnd:new Date("2026-12-28T00:00:00Z")},"periodEnd"],["success needs completion",{status:"success"},"completedAt"],["failed needs classification",{status:"failed"},"failureType"],["raw error rejected",{status:"failed",failureType:"retryable",errorCode:"NETWORK_ERROR",errorMessage:"raw provider payload"},"errorMessage"]]) test(name, () => invalid(log(data), field));
+test("One successful attempt index", () => { const [,o] = syncSchema.indexes().find(([,o]) => o.name === "unique_successful_usage_sync"); assert.equal(o.unique,true); assert.deepEqual(o.partialFilterExpression,{status:"success"}); });
+test("Attempt identity unique", () => assert.equal(syncSchema.indexes().find(([,o]) => o.name === "unique_usage_sync_attempt")[1].unique,true));
+test("Master helpers reject tenant connections", () => { for (const fn of [helpers.getTenantBillingModel,helpers.getUsageSyncLogModel]) assert.throws(() => fn({readyState:1,name:"tenantos_acme"}), /tenantos_master/); });
+after(() => conn.close());
