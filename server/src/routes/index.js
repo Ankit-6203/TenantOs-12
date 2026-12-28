@@ -2,10 +2,12 @@ const express = require("express");
 
 const tenantRoutes = require("./tenant.routes");
 const authRoutes = require("./auth.routes");
-const roleRoutes = require("./role.routes");
-const invitationRoutes = require("./invitation.routes");
-const userRoutes = require("./user.routes");
-const featureRoutes = require("./feature.routes");
+const roleRoutes = require("./roleRoutes");
+const invitationRoutes = require("./invitationRoutes");
+const userRoleRoutes = require("./userRoleRoutes");
+const featureRoutes = require("./featureRoutes");
+const permissionRoutes = require("./permissionRoutes");
+const billingRoutes = require("./billingRoutes");
 
 const router = express.Router();
 
@@ -23,12 +25,14 @@ router.use("/tenant", tenantRoutes);
 // Authentication routes.
 router.use("/auth", authRoutes);
 
-// Tenant-scoped RBAC role management routes.
+// RBAC management routes (canonical Phase 6 & 7 endpoints).
 router.use("/roles", roleRoutes);
-
-// Tenant-scoped invitation lifecycle.
 router.use("/invitations", invitationRoutes);
-router.use("/users", userRoutes);
+router.use("/users", userRoleRoutes);
 router.use("/features", featureRoutes);
+router.use("/permissions", permissionRoutes);
+
+// Usage aggregation and billing routes (excluded from billable API counting).
+router.use("/billing", billingRoutes);
 
 module.exports = router;

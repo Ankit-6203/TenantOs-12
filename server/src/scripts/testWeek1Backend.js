@@ -296,6 +296,7 @@ describe("Week 1 Backend Verification Suite", () => {
             assert.equal(unknownRes.status, 404);
             assert.deepEqual(unknownRes.body, {
                 success: false,
+                code: "TENANT_NOT_FOUND",
                 message: "Tenant not found"
             });
 
@@ -305,16 +306,20 @@ describe("Week 1 Backend Verification Suite", () => {
             assert.equal(inactiveRes.status, 403);
             assert.deepEqual(inactiveRes.body, {
                 success: false,
+                code: "TENANT_INACTIVE",
                 message: "This organization is currently unavailable"
             });
         });
 
-        it("returns 400 for missing, nested, root, and invalid hostnames", async () => {
+        it("returns 400 for missing, nested, root, reserved, and invalid hostnames", async () => {
             const cases = [
                 {},
                 { "X-Tenant-Host": "localhost" },
                 { "X-Tenant-Host": "tenantos.com" },
                 { "X-Tenant-Host": "a.b.localhost" },
+                { "X-Tenant-Host": "www.localhost" },
+                { "X-Tenant-Host": "app.tenantos.com" },
+                { "X-Tenant-Host": "api.tenantos.com" },
                 { "X-Tenant-Host": "bad host" }
             ];
 
@@ -323,6 +328,7 @@ describe("Week 1 Backend Verification Suite", () => {
                 assert.equal(res.status, 400);
                 assert.deepEqual(res.body, {
                     success: false,
+                    code: "INVALID_HOSTNAME",
                     message: "Invalid tenant hostname"
                 });
             }
@@ -333,13 +339,14 @@ describe("Week 1 Backend Verification Suite", () => {
             assert.equal(notFoundRes.status, 404);
             assert.deepEqual(notFoundRes.body, {
                 success: false,
+                code: "ROUTE_NOT_FOUND",
                 message: "Route not found"
             });
 
             Tenant.findOne = () => ({
                 select: () => ({
                     lean: async () => {
-                        throw new Error("mongodb+srv://secretuser:secretpass@cluster/internal");
+                        throw new Error("Simulated database failure secret=secretuser password=secretpass");
                     }
                 })
             });
@@ -357,6 +364,7 @@ describe("Week 1 Backend Verification Suite", () => {
                 assert.equal(dbErrRes.status, 500);
                 assert.deepEqual(dbErrRes.body, {
                     success: false,
+                    code: "INTERNAL_ERROR",
                     message: "Internal server error"
                 });
                 const combinedLogs = loggedLines.join("\n");
@@ -377,6 +385,7 @@ describe("Week 1 Backend Verification Suite", () => {
             assert.equal(res.status, 400);
             assert.deepEqual(res.body, {
                 success: false,
+                code: "REQUEST_ERROR",
                 message: "Invalid JSON payload"
             });
         });
@@ -434,6 +443,7 @@ describe("Week 1 Backend Verification Suite", () => {
                 assert.equal(res.headers["access-control-allow-origin"], undefined);
                 assert.deepEqual(res.body, {
                     success: false,
+                    code: "CORS_ORIGIN_DENIED",
                     message: "Origin not allowed by CORS"
                 });
             }
@@ -490,6 +500,7 @@ describe("Week 1 Backend Verification Suite", () => {
                         PATH: process.env.PATH,
                         NODE_ENV: "production",
                         TENANT_HOST_SOURCE: "request",
+                        TENANT_BASE_DOMAINS: "tenantos.com,localhost,acme.localhost",
                         CLIENT_ORIGIN: "https://acme.tenantos.com",
                         JWT_ACCESS_SECRET: "ephemeral-prod-test-secret"
                     }

@@ -84,15 +84,15 @@ test("returns 401 when authenticated user is missing", async () => {
     delete req.user;
 
     const res = makeResponse();
-    let nextCalled = false;
+    let receivedError = null;
 
-    await requirePermission("dashboard.view")(req, res, () => {
-        nextCalled = true;
+    await requirePermission("dashboard.view")(req, res, (error) => {
+        receivedError = error;
     });
 
-    assert.equal(res.statusCode, 401);
-    assert.equal(res.body.code, "AUTHENTICATION_REQUIRED");
-    assert.equal(nextCalled, false);
+    assert.equal(receivedError.statusCode, 401);
+    assert.equal(receivedError.code, "UNAUTHORIZED");
+    assert.equal(res.statusCode, null);
 });
 
 test("rejects invalid permission configured on route", async () => {
@@ -116,13 +116,14 @@ test("returns 403 when permission is denied", async () => {
 
     const req = makeRequest();
     const res = makeResponse();
+    let receivedError = null;
 
-    await requirePermission("users.remove")(req, res, () => {
-        assert.fail("Denied request must not reach controller");
+    await requirePermission("users.remove")(req, res, (error) => {
+        receivedError = error;
     });
 
-    assert.equal(res.statusCode, 403);
-    assert.equal(res.body.code, "PERMISSION_DENIED");
+    assert.equal(receivedError.statusCode, 403);
+    assert.equal(receivedError.code, "FORBIDDEN");
 });
 
 test("returns 403 when required feature is disabled", async () => {
@@ -134,15 +135,16 @@ test("returns 403 when required feature is disabled", async () => {
 
     const req = makeRequest();
     const res = makeResponse();
+    let receivedError = null;
 
     await requirePermission("roles.create", {
         featureKey: "custom_roles"
-    })(req, res, () => {
-        assert.fail("Disabled feature must not reach controller");
+    })(req, res, (error) => {
+        receivedError = error;
     });
 
-    assert.equal(res.statusCode, 403);
-    assert.equal(res.body.code, "FEATURE_DISABLED");
+    assert.equal(receivedError.statusCode, 403);
+    assert.equal(receivedError.code, "FEATURE_DISABLED");
 });
 
 test("forwards tenant context errors to Express error handler", async () => {
@@ -188,13 +190,14 @@ test("returns 403 when authenticated user is inactive", async () => {
 
     const req = makeRequest();
     const res = makeResponse();
+    let receivedError = null;
 
-    await requirePermission("dashboard.view")(req, res, () => {
-        assert.fail("Inactive user must not reach controller");
+    await requirePermission("dashboard.view")(req, res, (error) => {
+        receivedError = error;
     });
 
-    assert.equal(res.statusCode, 403);
-    assert.equal(res.body.code, "USER_INACTIVE");
+    assert.equal(receivedError.statusCode, 403);
+    assert.equal(receivedError.code, "FORBIDDEN");
 });
 
 test("returns 401 when user does not exist in tenant database", async () => {
@@ -205,13 +208,14 @@ test("returns 401 when user does not exist in tenant database", async () => {
 
     const req = makeRequest();
     const res = makeResponse();
+    let receivedError = null;
 
-    await requirePermission("dashboard.view")(req, res, () => {
-        assert.fail("Missing user must not reach controller");
+    await requirePermission("dashboard.view")(req, res, (error) => {
+        receivedError = error;
     });
 
-    assert.equal(res.statusCode, 401);
-    assert.equal(res.body.code, "USER_NOT_FOUND");
+    assert.equal(receivedError.statusCode, 401);
+    assert.equal(receivedError.code, "UNAUTHORIZED");
 });
 
 test("rejects invalid feature configuration before authorization lookup", async () => {

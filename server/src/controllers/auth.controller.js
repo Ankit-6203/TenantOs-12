@@ -1,31 +1,46 @@
-
-const env = require("../config/env");
 const { comparePassword } = require("../utils/password");
 const { generateAccessToken } = require("../utils/token");
-const { getTenantConnection } = require("../config/tenantConnectionManager");
+const { getTenantModel } = require("../utils/tenantContext");
 const UserSchema = require("../models/User");
 const RoleSchema = require("../models/Role");
-const createTestUserStore = require("../fixtures/testUsers");
 const { isSystemRoleKey } = require("../constants/defaultRolePermissions");
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-let testUserStore;
-let cachedPassword;
-
-const getTestUserStore = async () => {
-    const password = process.env.TEST_USER_PASSWORD;
-
-    if (!testUserStore || cachedPassword !== password) {
-        testUserStore = await createTestUserStore();
-        cachedPassword = password;
+const validateActiveTenant = (req, res) => {
+    if (
+        !req.tenant ||
+        typeof req.tenant !== "object" ||
+        typeof req.tenant.tenantId !== "string" ||
+        !req.tenant.tenantId.trim()
+    ) {
+        res.status(400).json({
+            success: false,
+            code: "TENANT_CONTEXT_MISSING",
+            message: "Tenant context is required"
+        });
+        return null;
     }
 
-    return testUserStore;
+    if (req.tenant.status !== "active") {
+        res.status(403).json({
+            success: false,
+            code: "TENANT_INACTIVE",
+            message: "This organization is currently unavailable"
+        });
+        return null;
+    }
+
+    return req.tenant.tenantId.trim();
 };
 
 const login = async (req, res, next) => {
     try {
+        const resolvedTenantId = validateActiveTenant(req, res);
+        if (!resolvedTenantId) {
+            return;
+        }
+
         const { email, password } = req.body || {};
 
         if (
@@ -41,42 +56,21 @@ const login = async (req, res, next) => {
             });
         }
 
-        if (!req.tenant || !req.tenant.tenantId) {
-            return res.status(400).json({
+        if (!req.tenantConnection) {
+            return res.status(503).json({
                 success: false,
-                code: "TENANT_CONTEXT_MISSING",
-                message: "Tenant context is required"
+                code: "TENANT_DB_CONTEXT_MISSING",
+                message: "Tenant database context is required"
             });
         }
 
-        const normalizedEmail = email.trim().toLowerCase();
-        let user;
+        // Resolve the User model strictly from the tenant database context.
+        const User = getTenantModel(req, "User", UserSchema);
 
-        if (env.NODE_ENV === "test") {
-            if (!process.env.TEST_USER_PASSWORD) {
-                return res.status(503).json({
-                    success: false,
-                    code: "AUTH_NOT_CONFIGURED",
-                    message: "Test authentication is not configured"
-                });
-            }
-
-            const store = await getTestUserStore();
-
-            user = await store.findUser(
-                req.tenant.tenantId,
-                normalizedEmail
-            );
-        } else {
-            const connection = await getTenantConnection(req.tenant);
-
-            const User = connection.models.User ||
-                connection.model("User", UserSchema);
-
-            user = await User.findOne({
-                email: normalizedEmail
-            }).select("+passwordHash");
-        }
+        // Find user only inside the resolved tenant database.
+        const user = await User.findOne({
+            email: email.trim().toLowerCase()
+        }).select("+passwordHash");
 
         if (!user) {
             return res.status(401).json({
@@ -109,7 +103,7 @@ const login = async (req, res, next) => {
 
         const accessToken = generateAccessToken({
             id: user._id,
-            tenantId: req.tenant.tenantId,
+            tenantId: resolvedTenantId,
             role: user.role
         });
 
@@ -131,7 +125,6 @@ const login = async (req, res, next) => {
     }
 };
 
-
 const resolveCurrentUserRole = async ({ Role, user }) => {
     if (user.roleId) {
         return Role.findOne({
@@ -150,56 +143,59 @@ const resolveCurrentUserRole = async ({ Role, user }) => {
     }).select("name slug permissions");
 };
 
-const getCurrentUser = async (req, res) => {
+const getCurrentUser = async (req, res, next) => {
     try {
-        const tenantId = req.user?.tenantId;
-        const userId = req.user?.userId;
+        const resolvedTenantId = validateActiveTenant(req, res);
+        if (!resolvedTenantId) {
+            return;
+        }
 
-        if (!tenantId || !userId || tenantId !== req.tenant?.tenantId) {
-            return res.status(403).json({
+        if (
+            !req.user ||
+            typeof req.user !== "object" ||
+            typeof req.user.userId !== "string" ||
+            !req.user.userId.trim() ||
+            typeof req.user.tenantId !== "string" ||
+            !req.user.tenantId.trim()
+        ) {
+            return res.status(401).json({
                 success: false,
-                code: "TENANT_MISMATCH",
-                message: "Invalid tenant context"
+                code: "AUTHENTICATION_REQUIRED",
+                message: "Authentication is required"
             });
         }
 
-        let user;
-        let assignedRole = null;
-
-        if (process.env.NODE_ENV === "test") {
-            const testUserStore = await getTestUserStore();
-
-            user = await testUserStore.findUserById(
-                tenantId,
-                userId
-            );
-        } else {
-            const tenantConnection = await getTenantConnection(req.tenant);
-
-            const User = tenantConnection.models.User ||
-                tenantConnection.model("User", UserSchema);
-
-            const Role = tenantConnection.models.Role ||
-                tenantConnection.model("Role", RoleSchema);
-
-            user = await User.findById(userId)
-                .select("name email role roleId status");
-
-            if (user) {
-                assignedRole = await resolveCurrentUserRole({
-                    Role,
-                    user
-                });
-            }
+        if (req.user.tenantId.trim() !== resolvedTenantId) {
+            return res.status(403).json({
+                success: false,
+                code: "TENANT_MISMATCH",
+                message: "Token does not belong to this tenant"
+            });
         }
+
+        if (!req.tenantConnection) {
+            return res.status(503).json({
+                success: false,
+                code: "TENANT_DB_CONTEXT_MISSING",
+                message: "Tenant database context is required"
+            });
+        }
+
+        const User = getTenantModel(req, "User", UserSchema);
+        const Role = getTenantModel(req, "Role", RoleSchema);
+
+        const user = await User.findById(req.user.userId.trim())
+            .select("name email role roleId status");
 
         if (!user || user.status !== "active") {
             return res.status(401).json({
                 success: false,
                 code: "USER_NOT_FOUND",
-                message: "User not found or inactive"
+                message: "User account is unavailable"
             });
         }
+
+        const assignedRole = await resolveCurrentUserRole({ Role, user });
 
         return res.status(200).json({
             success: true,
@@ -213,18 +209,12 @@ const getCurrentUser = async (req, res) => {
                     roleId: assignedRole?._id || user.roleId || null,
                     roleName: assignedRole?.name || null,
                     permissions: assignedRole?.permissions || [],
-                    tenantId
+                    tenantId: resolvedTenantId
                 }
             }
         });
     } catch (error) {
-        console.error("Get current user failed:", error.message);
-
-        return res.status(500).json({
-            success: false,
-            code: "AUTH_USER_FETCH_FAILED",
-            message: "Unable to fetch authenticated user"
-        });
+        next(error);
     }
 };
 

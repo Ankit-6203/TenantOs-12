@@ -1,6 +1,11 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const jwt = require("jsonwebtoken");
+
+if (!process.env.JWT_ACCESS_SECRET) {
+    process.env.JWT_ACCESS_SECRET = crypto.randomBytes(32).toString("hex");
+}
 
 const env = require("../config/env");
 const authMiddleware = require("../middleware/authMiddleware");
@@ -54,7 +59,7 @@ const validToken = generateAccessToken({
 test("rejects requests without an Authorization token", () => {
     const result = runMiddleware(
         undefined,
-        { tenantId: "tenant_acme" }
+        { tenantId: "tenant_acme", status: "active" }
     );
 
     assert.equal(result.res.statusCode, 401);
@@ -65,7 +70,7 @@ test("rejects requests without an Authorization token", () => {
 test("allows a valid token belonging to the resolved tenant", () => {
     const result = runMiddleware(
         `Bearer ${validToken}`,
-        { tenantId: "tenant_acme" }
+        { tenantId: "tenant_acme", status: "active" }
     );
 
     assert.equal(result.nextCalled, true);
@@ -78,7 +83,7 @@ test("allows a valid token belonging to the resolved tenant", () => {
 test("rejects a token belonging to another tenant", () => {
     const result = runMiddleware(
         `Bearer ${validToken}`,
-        { tenantId: "tenant_globex" }
+        { tenantId: "tenant_globex", status: "active" }
     );
 
     assert.equal(result.res.statusCode, 403);
@@ -100,7 +105,7 @@ test("rejects an expired token", () => {
 
     const result = runMiddleware(
         `Bearer ${expiredToken}`,
-        { tenantId: "tenant_acme" }
+        { tenantId: "tenant_acme", status: "active" }
     );
 
     assert.equal(result.res.statusCode, 401);
@@ -114,7 +119,7 @@ test("rejects a tampered token", () => {
 
     const result = runMiddleware(
         `Bearer ${tamperedToken}`,
-        { tenantId: "tenant_acme" }
+        { tenantId: "tenant_acme", status: "active" }
     );
 
     assert.equal(result.res.statusCode, 401);
@@ -127,6 +132,6 @@ test("rejects requests without resolved tenant context", () => {
         undefined
     );
 
-    assert.equal(result.res.statusCode, 403);
-    assert.equal(result.res.body.code, "TENANT_MISMATCH");
+    assert.equal(result.res.statusCode, 400);
+    assert.equal(result.res.body.code, "TENANT_CONTEXT_MISSING");
 });

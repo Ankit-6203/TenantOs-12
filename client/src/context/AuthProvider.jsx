@@ -20,9 +20,15 @@ import {
   isSessionForTenant,
   saveAuthSession,
 } from "../utils/authSession";
+import { isTenantSessionMatch } from "../utils/authUtils";
+import {
+  executePermissionRefresh,
+  isAbortOrCancelError,
+  readValidTokenClaims,
+} from "../utils/authRefresh";
 
 export function AuthProvider({ children }) {
-  const { tenant } = useTenant();
+  const { tenant, loading: tenantLoading } = useTenant();
 
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -30,9 +36,22 @@ export function AuthProvider({ children }) {
 
   const authOperationRef = useRef(0);
   const currentTenantRef = useRef(null);
+  const refreshSeqRef = useRef(0);
+  const refreshAbortRef = useRef(null);
+  const isMountedRef = useRef(true);
 
   const tenantId = tenant?.tenantId;
   const hostname = getTenantHostname();
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    const abortControllerRef = refreshAbortRef;
+    return () => {
+      isMountedRef.current = false;
+      authOperationRef.current += 1;
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   useLayoutEffect(() => {
     currentTenantRef.current = tenantId
@@ -41,11 +60,14 @@ export function AuthProvider({ children }) {
 
     // Invalidate operations started for the previous tenant.
     authOperationRef.current += 1;
+    refreshAbortRef.current?.abort();
   }, [tenantId]);
 
   const logout = useCallback(() => {
-    // Invalidate all pending login and verification operations.
+    // Invalidate all pending login, verification, and permission refresh operations.
     authOperationRef.current += 1;
+    refreshSeqRef.current += 1;
+    refreshAbortRef.current?.abort();
 
     clearAuthSession();
     setUser(null);
@@ -60,6 +82,8 @@ export function AuthProvider({ children }) {
       }
 
       const operationId = ++authOperationRef.current;
+      refreshSeqRef.current += 1;
+      refreshAbortRef.current?.abort();
       const requestedTenantId = String(tenantId);
 
       const isCurrentOperation = () =>
@@ -115,7 +139,9 @@ export function AuthProvider({ children }) {
 
         if (
           !verifiedUser ||
-          !(verifiedUser.id || verifiedUser._id)
+          !(verifiedUser.id || verifiedUser._id) ||
+          (verifiedUser.tenantId &&
+            String(verifiedUser.tenantId) !== requestedTenantId)
         ) {
           throw new Error(
             "Unable to verify the logged-in user."
@@ -157,8 +183,29 @@ export function AuthProvider({ children }) {
     [tenantId, hostname]
   );
 
+  const refreshPermissions = useCallback(async () => {
+    return executePermissionRefresh({
+      tenantId,
+      tenantLoading,
+      getCurrentUser,
+      authOperationRef,
+      currentTenantRef,
+      refreshSeqRef,
+      refreshAbortRef,
+      isMountedRef,
+      setUser,
+      setAuthError,
+    });
+  }, [tenantId, tenantLoading]);
+
   useEffect(() => {
+    if (tenantLoading) {
+      return undefined;
+    }
+
     let active = true;
+    const verifyAbortController =
+      typeof AbortController === "function" ? new AbortController() : null;
 
     const requestedTenantId = tenantId
       ? String(tenantId)
@@ -168,6 +215,7 @@ export function AuthProvider({ children }) {
 
     const isCurrentVerification = (token) =>
       active &&
+      isMountedRef.current &&
       authOperationRef.current === operationId &&
       currentTenantRef.current === requestedTenantId &&
       sessionStorage.getItem("accessToken") === token &&
@@ -183,12 +231,19 @@ export function AuthProvider({ children }) {
         return;
       }
 
-      if (!isSessionForTenant(requestedTenantId)) {
-        // Only clear a session belonging to a different tenant.
-        if (
-          sessionStorage.getItem("tenantId") &&
-          sessionStorage.getItem("tenantId") !== requestedTenantId
-        ) {
+      const token = sessionStorage.getItem("accessToken");
+      const claims = readValidTokenClaims(token);
+
+      if (
+        !isSessionForTenant(requestedTenantId) ||
+        !claims ||
+        !isTenantSessionMatch(
+          sessionStorage.getItem("tenantId"),
+          claims.tenantId,
+          requestedTenantId
+        )
+      ) {
+        if (sessionStorage.getItem("accessToken") || sessionStorage.getItem("tenantId")) {
           clearAuthSession();
         }
 
@@ -199,10 +254,10 @@ export function AuthProvider({ children }) {
         return;
       }
 
-      const token = sessionStorage.getItem("accessToken");
-
       try {
-        const response = await getCurrentUser();
+        const response = await getCurrentUser(
+          verifyAbortController ? { signal: verifyAbortController.signal } : {}
+        );
 
         if (!isCurrentVerification(token)) {
           return;
@@ -215,7 +270,9 @@ export function AuthProvider({ children }) {
 
         if (
           !verifiedUser ||
-          !(verifiedUser.id || verifiedUser._id)
+          !(verifiedUser.id || verifiedUser._id) ||
+          (verifiedUser.tenantId &&
+            String(verifiedUser.tenantId) !== requestedTenantId)
         ) {
           throw new Error(
             "Unable to verify the current session."
@@ -230,7 +287,7 @@ export function AuthProvider({ children }) {
 
         setUser(verifiedUser);
       } catch (error) {
-        if (isCurrentVerification(token)) {
+        if (!isAbortOrCancelError(error) && isCurrentVerification(token)) {
           clearAuthSession();
           setUser(null);
 
@@ -242,6 +299,7 @@ export function AuthProvider({ children }) {
       } finally {
         if (
           active &&
+          isMountedRef.current &&
           authOperationRef.current === operationId
         ) {
           setLoading(false);
@@ -253,34 +311,52 @@ export function AuthProvider({ children }) {
 
     return () => {
       active = false;
+      verifyAbortController?.abort();
     };
-  }, [tenantId]);
+  }, [tenantId, tenantLoading]);
 
-  const can = useCallback(
-    (permission) => {
-      if (!user || !permission) return false;
-
-      const permissions = user.permissions || [];
-
-      return (
-        permissions.includes("*") ||
-        permissions.includes(permission)
-      );
-    },
+  const permissions = useMemo(
+    () => (Array.isArray(user?.permissions) ? user.permissions : []),
     [user]
   );
 
+  const can = useCallback(
+    (permission) => {
+      if (!user || !permission || tenantLoading) return false;
+      return permissions.includes(permission);
+    },
+    [user, permissions, tenantLoading]
+  );
+
+  const effectiveLoading = tenantLoading || loading;
+  const effectiveUser = tenantLoading ? null : user;
+
   const value = useMemo(
     () => ({
-      user,
-      loading,
-      authError,
-      isAuthenticated: Boolean(user),
+      user: effectiveUser,
+      role: effectiveUser?.role || null,
+      permissions: tenantLoading ? [] : permissions,
+      loading: effectiveLoading,
+      isLoading: effectiveLoading,
+      authError: tenantLoading ? null : authError,
+      isAuthenticated: Boolean(effectiveUser),
       login,
       logout,
       can,
+      hasPermission: can,
+      refreshPermissions,
     }),
-    [user, loading, authError, login, logout, can]
+    [
+      effectiveUser,
+      permissions,
+      effectiveLoading,
+      tenantLoading,
+      authError,
+      login,
+      logout,
+      can,
+      refreshPermissions,
+    ]
   );
 
   return (

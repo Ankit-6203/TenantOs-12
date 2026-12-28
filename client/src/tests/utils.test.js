@@ -1,4 +1,4 @@
-import { describe, it, afterEach } from "node:test";
+﻿import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import getTenantHostname from "../utils/getTenantHostname.js";
 import { sanitizeHexColor, getSafeLogoUrl } from "../utils/branding.js";

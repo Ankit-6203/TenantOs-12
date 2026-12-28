@@ -64,11 +64,11 @@ export default function Login() {
               <label htmlFor="tl-password">Password</label>
               <div className="tl-input"><Lock size={18}/><input id="tl-password" name="password" type={visible?'text':'password'} autoComplete="current-password" placeholder="Enter your password" value={password} onChange={e=>setPassword(e.target.value)} required disabled={busy}/><button type="button" aria-label={visible?'Hide password':'Show password'} aria-pressed={visible} onClick={()=>setVisible(v=>!v)}>{visible?<EyeOff size={18}/>:<Eye size={18}/>}</button></div>
               {error && <div className="tl-error" role="alert"><AlertCircle size={18}/><span>{error}</span></div>}
-              <button className="tl-submit" type="submit" disabled={busy} aria-busy={busy}>{busy?<><LoaderCircle className="tl-spin" size={18}/> Signing in…</>:<>Sign in <ArrowRight size={18}/></>}</button>
+              <button className="tl-submit" type="submit" disabled={busy} aria-busy={busy}>{busy?<><LoaderCircle className="tl-spin" size={18}/> Signing in...</>:<>Sign in <ArrowRight size={18}/></>}</button>
             </form>
             <p className="tl-help">Need access? Contact your workspace administrator.</p>
           </div>
-          <footer className="tl-footer">© {new Date().getFullYear()} {company}<span>Powered by TenantOS</span></footer>
+          <footer className="tl-footer">(c) {new Date().getFullYear()} {company}<span>Powered by TenantOS</span></footer>
         </section>
         <section className="tl-visual">
           <div className="tl-visual-top"><span>THE WORKSPACE PLATFORM</span><span className="tl-connected"><i/> Workspace connected</span></div>
@@ -80,7 +80,7 @@ export default function Login() {
               <circle cx="400" cy="170" r="3" fill="var(--brand)"/><circle cx="100" cy="170" r="3" fill="var(--brand)"/>
             </svg>
           </div>
-          <div className="tl-visual-copy"><h2>One platform.<br/>Your own space.</h2><p>People, permissions and identity — together in one workspace.</p></div>
+          <div className="tl-visual-copy"><h2>One platform.<br/>Your own space.</h2><p>People, permissions and identity - together in one workspace.</p></div>
           <div className="tl-visual-bottom"><ShieldCheck size={19}/><span>Your organization. Your identity.</span><span className="tl-index">01 / TENANTOS</span></div>
         </section>
       </div>
