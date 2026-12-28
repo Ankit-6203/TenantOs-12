@@ -73,8 +73,13 @@ const env = {
     STRIPE_PRICE_PRO: (process.env.STRIPE_PRICE_PRO || "").trim(),
     STRIPE_PRICE_ENTERPRISE: (process.env.STRIPE_PRICE_ENTERPRISE || "").trim(),
     STRIPE_API_BASE_URL: (process.env.STRIPE_API_BASE_URL || "https://api.stripe.com").trim(),
+    STRIPE_API_VERSION: (process.env.STRIPE_API_VERSION || "").trim(),
+    STRIPE_METER_EVENT_NAME: (process.env.STRIPE_METER_EVENT_NAME || "").trim(),
     STRIPE_TIMEOUT_MS: readInteger(
         "STRIPE_TIMEOUT_MS", 10000, 1000, 60000
+    ),
+    STRIPE_MAX_NETWORK_RETRIES: readInteger(
+        "STRIPE_MAX_NETWORK_RETRIES", 2, 0, 5
     ),
 
     TENANT_MAX_CONNECTIONS: readInteger(
