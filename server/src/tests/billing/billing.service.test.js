@@ -189,7 +189,7 @@ function createMockBillingConnection(initialRecords = [], options = {}) {
     return { conn, store };
 }
 
-    
+
 
 const baseTestEnv = {
     NODE_ENV: "test",

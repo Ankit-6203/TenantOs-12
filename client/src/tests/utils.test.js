@@ -68,4 +68,3 @@ describe("Frontend hostname detection & branding utilities", () => {
     assert.equal(getSafeLogoUrl({ logo: null }), null);
   });
 });
-

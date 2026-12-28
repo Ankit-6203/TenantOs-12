@@ -21,6 +21,7 @@ const { DEFAULT_ROLE_PERMISSIONS } = require("../constants/defaultRolePermission
 const { FEATURE_CATALOGUE } = require("../constants/features");
 const { generateAccessToken } = require("../utils/token");
 const { app } = require("../server");
+const { installMasterUsageMock } = require("./helpers/masterUsageMock");
 
 function createMockConnection(dbName) {
     const conn = mongoose.createConnection();
@@ -134,6 +135,7 @@ describe("Week 3 Phase 6D: Feature Flag Management APIs (Mocked DB)", () => {
     let baseUrl;
     let acmeFeatures;
     let globexFeatures;
+    let masterUsageMock;
 
     before(async () => {
         await new Promise((resolve) => {
@@ -147,10 +149,14 @@ describe("Week 3 Phase 6D: Feature Flag Management APIs (Mocked DB)", () => {
     after(async () => {
         Tenant.findOne = originalFindOne;
         tenantConnectionManager.getTenantConnection = originalGetTenantConnection;
+        masterUsageMock?.restore();
         if (server) await new Promise((r) => server.close(r));
     });
 
     beforeEach(() => {
+        masterUsageMock?.restore();
+        masterUsageMock = installMasterUsageMock([]);
+
         acmeFeatures = [{ _id: new mongoose.Types.ObjectId(), key: "custom_roles", name: "Custom Roles", enabled: true }];
         globexFeatures = [{ _id: new mongoose.Types.ObjectId(), key: "custom_roles", name: "Custom Roles", enabled: true }];
 
@@ -191,6 +197,8 @@ describe("Week 3 Phase 6D: Feature Flag Management APIs (Mocked DB)", () => {
     });
 
     afterEach(() => {
+        masterUsageMock?.restore();
+        masterUsageMock = null;
         Tenant.findOne = originalFindOne;
         tenantConnectionManager.getTenantConnection = originalGetTenantConnection;
     });

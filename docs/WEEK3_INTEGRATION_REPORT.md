@@ -1,8 +1,8 @@
 # TenantOS — Week 3 Integration Report (`integration/auth-rbac`)
 
-**Date:** 23 December 2026  
-**Repository:** `Khushi5155/TenantOs-12`  
-**Branches Integrated:** `main` (Weeks 1–3 Tenant Isolation, DB Schemas, Dynamic RBAC & Audit Logging) + `origin/feature/auth-integration` (Member 4 Auth & Frontend Permission Integration)  
+**Date:** 23 December 2026
+**Repository:** `Khushi5155/TenantOs-12`
+**Branches Integrated:** `main` (Weeks 1–3 Tenant Isolation, DB Schemas, Dynamic RBAC & Audit Logging) + `origin/feature/auth-integration` (Member 4 Auth & Frontend Permission Integration)
 **Target Integration Branch:** `integration/auth-rbac`
 
 ---

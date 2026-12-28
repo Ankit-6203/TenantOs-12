@@ -19,6 +19,7 @@ const tenantConnectionManager = require("../config/tenantConnectionManager");
 const { DEFAULT_ROLE_PERMISSIONS } = require("../constants/defaultRolePermissions");
 const { generateAccessToken } = require("../utils/token");
 const { app } = require("../server");
+const { installMasterUsageMock } = require("./helpers/masterUsageMock");
 
 function createMockConnection(dbName) {
     const conn = mongoose.createConnection();
@@ -156,6 +157,7 @@ describe("Week 3 Phase 6C: User Role Assignment & Last Admin Protection (Mocked 
     let baseUrl;
     let acmeUsers;
     let acmeRoles;
+    let masterUsageMock;
 
     before(async () => {
         await new Promise((resolve) => {
@@ -169,10 +171,14 @@ describe("Week 3 Phase 6C: User Role Assignment & Last Admin Protection (Mocked 
     after(async () => {
         Tenant.findOne = originalFindOne;
         tenantConnectionManager.getTenantConnection = originalGetTenantConnection;
+        masterUsageMock?.restore();
         if (server) await new Promise((r) => server.close(r));
     });
 
     beforeEach(() => {
+        masterUsageMock?.restore();
+        masterUsageMock = installMasterUsageMock([]);
+
         acmeRoles = [
             {
                 _id: acmeAdminRoleId,

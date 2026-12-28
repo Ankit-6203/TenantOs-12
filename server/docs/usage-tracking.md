@@ -1,7 +1,7 @@
 # TenantOS — API Usage Tracking Architecture & Operational Guide
 
-**Phase:** Week 4, Phase 2 — Backend API Usage Tracking  
-**Primary Metric:** `api_requests` ([billing.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/constants/billing.js))  
+**Phase:** Week 4, Phase 2 — Backend API Usage Tracking
+**Primary Metric:** `api_requests` ([billing.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/constants/billing.js))
 **Source Modules:**
 - [usageTracking.service.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/services/usageTracking.service.js)
 - [trackBillableUsage.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/middleware/trackBillableUsage.js)

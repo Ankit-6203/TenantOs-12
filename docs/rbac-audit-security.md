@@ -1,6 +1,6 @@
 # TenantOS — Week 3 Phase 7: Tenant-Scoped Audit Logging & RBAC Security
 
-**Models & Helpers:** `server/src/models/AuditLog.js`, `server/src/utils/rbacModels.js`, `server/src/utils/tenantTransaction.js`  
+**Models & Helpers:** `server/src/models/AuditLog.js`, `server/src/utils/rbacModels.js`, `server/src/utils/tenantTransaction.js`
 **Service:** `server/src/services/audit.service.js`
 
 ---

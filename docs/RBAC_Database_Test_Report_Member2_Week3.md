@@ -1,12 +1,12 @@
 # TenantOS — Week 3 RBAC Database Test Report
 
-**Developer:** Shyam Jadav  
-**Role:** Member 2 — Database Developer  
-**Assignment:** 19–25 December 2026  
-**Test date:** 23 December 2026  
-**Branch:** `feature/database-setup`  
-**Backend baseline:** `fef542a`  
-**Additional test commits:** `92a2558`, `8cc6ec8`  
+**Developer:** Shyam Jadav
+**Role:** Member 2 — Database Developer
+**Assignment:** 19–25 December 2026
+**Test date:** 23 December 2026
+**Branch:** `feature/database-setup`
+**Backend baseline:** `fef542a`
+**Additional test commits:** `92a2558`, `8cc6ec8`
 **Environment:** Node.js 24.12.0, Mongoose, MongoDB Atlas development databases (`tenantos_acme`, `tenantos_globex`), master registry `tenantos_master`.
 
 ## 1. Executive summary

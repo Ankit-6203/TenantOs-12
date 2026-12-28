@@ -1,7 +1,7 @@
 # TenantOS — Express RBAC Middleware (`requirePermission`)
 
-**Phase:** Week 3, Phase 5  
-**Middleware:** `server/src/middleware/requirePermission.js`  
+**Phase:** Week 3, Phase 5
+**Middleware:** `server/src/middleware/requirePermission.js`
 **Authorization Engine:** `server/src/services/permission.service.js`
 
 ---
