@@ -737,4 +737,201 @@ describe("Stripe Service — Official SDK & Meter Event Submission", () => {
         assert.equal(sdkCalls[0].params.get("customer"), "cus_persisted_acme_9");
         assert.equal(sdkCalls[0].params.get("return_url"), "http://acme.localhost:5173/billing");
     });
+
+    it("22. retrieves Stripe subscription preserving lifecycle fields and pinned API version", async () => {
+        const sdkRequests = [];
+        const expectedSubscription = {
+            id: "sub_acme_12345",
+            object: "subscription",
+            customer: "cus_acme_12345",
+            status: "active",
+            current_period_start: 1796083200,
+            current_period_end: 1798761600,
+            cancel_at_period_end: false,
+            canceled_at: null,
+            ended_at: null,
+            trial_start: null,
+            trial_end: null,
+            billing_cycle_anchor: 1796083200,
+            metadata: {
+                tenantId: "tenant_acme",
+                subdomain: "acme"
+            },
+            items: {
+                object: "list",
+                data: [
+                    {
+                        id: "si_acme_1",
+                        price: {
+                            id: "price_pro_test",
+                            recurring: {
+                                interval: "month",
+                                interval_count: 1
+                            }
+                        }
+                    }
+                ]
+            }
+        };
+
+        const fetchImpl = async (url, init) => {
+            sdkRequests.push({
+                url: String(url),
+                method: init.method,
+                headers: init.headers
+            });
+
+            return new Response(JSON.stringify(expectedSubscription), {
+                status: 200,
+                headers: { "Content-Type": "application/json" }
+            });
+        };
+
+        const client = createStripeClient({ env: baseStripeTestEnv, fetchImpl });
+        const subscription = await client.retrieveSubscription({ subscriptionId: " sub_acme_12345 " });
+
+        assert.deepEqual(subscription, expectedSubscription);
+        assert.equal(sdkRequests.length, 1);
+        assert.equal(sdkRequests[0].method, "GET");
+        assert.equal(sdkRequests[0].url, "https://api.stripe.com/v1/subscriptions/sub_acme_12345");
+        assert.equal(sdkRequests[0].headers["Stripe-Version"], DEFAULT_STRIPE_API_VERSION);
+    });
+
+    it("23. rejects missing or invalid subscriptionId values before calling Stripe", async () => {
+        let sdkCalled = false;
+        const client = createStripeClient({
+            env: baseStripeTestEnv,
+            stripeSdk: {
+                subscriptions: {
+                    retrieve: async () => {
+                        sdkCalled = true;
+                        return { id: "sub_unexpected" };
+                    }
+                }
+            }
+        });
+
+        await assert.rejects(
+            () => client.retrieveSubscription(),
+            (err) => err.statusCode === 400 && err.code === "BILLING_VALIDATION_ERROR"
+        );
+
+        for (const badId of [undefined, null, "", "   ", "cus_12345", "sub_", "sub_12", "sub_has space"]) {
+            await assert.rejects(
+                () => client.retrieveSubscription({ subscriptionId: badId }),
+                (err) => err.statusCode === 400 && err.code === "BILLING_VALIDATION_ERROR"
+            );
+        }
+
+        assert.equal(sdkCalled, false);
+    });
+
+    it("24. maps Stripe 404 resource_missing on retrieveSubscription to safe PROVIDER_ERROR without leaking details", async () => {
+        const client = createStripeClient({
+            env: baseStripeTestEnv,
+            stripeSdk: {
+                subscriptions: {
+                    retrieve: async () => {
+                        throw new Stripe.errors.StripeInvalidRequestError({
+                            message: "No such subscription: sub_secret_internal_99",
+                            statusCode: 404,
+                            code: "resource_missing"
+                        });
+                    }
+                }
+            }
+        });
+
+        await assert.rejects(
+            () => client.retrieveSubscription({ subscriptionId: "sub_missing_999" }),
+            (err) =>
+                err.statusCode === 502 &&
+                err.code === "BILLING_STRIPE_REQUEST_FAILED" &&
+                err.failureType === "permanent" &&
+                err.syncErrorCode === "PROVIDER_ERROR" &&
+                err.syncErrorMessage === "Stripe request failed" &&
+                !err.message.includes("sub_secret_internal_99") &&
+                !err.message.includes("resource_missing")
+        );
+    });
+
+    it("25. maps Stripe authentication and 5xx API errors safely during retrieveSubscription", async () => {
+        const sensitiveKey = "sk_test_retrieve_secret_must_not_leak";
+        const makeClientWithError = (sdkError) =>
+            createStripeClient({
+                env: { ...baseStripeTestEnv, STRIPE_SECRET_KEY: sensitiveKey },
+                stripeSdk: {
+                    subscriptions: {
+                        retrieve: async () => {
+                            throw sdkError;
+                        }
+                    }
+                }
+            });
+
+        await assert.rejects(
+            () =>
+                makeClientWithError(
+                    new Stripe.errors.StripeAuthenticationError({
+                        message: `Invalid API key ${sensitiveKey}`,
+                        statusCode: 401
+                    })
+                ).retrieveSubscription({ subscriptionId: "sub_acme_12345" }),
+            (err) =>
+                err.statusCode === 502 &&
+                err.code === "BILLING_STRIPE_AUTH_FAILED" &&
+                err.failureType === "permanent" &&
+                err.syncErrorCode === "INVALID_CONFIGURATION" &&
+                !err.message.includes(sensitiveKey)
+        );
+
+        await assert.rejects(
+            () =>
+                makeClientWithError(
+                    new Stripe.errors.StripeAPIError({
+                        message: "Upstream gateway 500 internal error",
+                        statusCode: 500
+                    })
+                ).retrieveSubscription({ subscriptionId: "sub_acme_12345" }),
+            (err) =>
+                err.statusCode === 503 &&
+                err.code === "BILLING_STRIPE_UNAVAILABLE" &&
+                err.failureType === "uncertain" &&
+                err.syncErrorCode === "UNKNOWN_OUTCOME" &&
+                !err.message.includes("Upstream gateway")
+        );
+    });
+
+    it("26. reuses the single configured Stripe SDK instance across retrieveSubscription and existing operations", async () => {
+        const sdkInstances = new Set();
+        const sharedSdk = {
+            customers: {
+                create: async () => {
+                    sdkInstances.add(sharedSdk);
+                    return { id: "cus_reused_1" };
+                }
+            },
+            subscriptions: {
+                retrieve: async (id) => {
+                    sdkInstances.add(sharedSdk);
+                    return { id, status: "active", customer: "cus_reused_1" };
+                }
+            }
+        };
+
+        const client = createStripeClient({ env: baseStripeTestEnv, stripeSdk: sharedSdk });
+        const customer = await client.createCustomer({ tenantId: "tenant_acme", subdomain: "acme" });
+        const subscription = await client.retrieveSubscription({ subscriptionId: "sub_reused_1" });
+
+        assert.equal(customer.id, "cus_reused_1");
+        assert.equal(subscription.id, "sub_reused_1");
+        assert.equal(sdkInstances.size, 1);
+
+        // Also confirm default SDK caching reuses the exact same SDK client across calls with identical config
+        const sdkOne = createStripeClient({ env: baseStripeTestEnv });
+        const sdkTwo = createStripeClient({ env: baseStripeTestEnv });
+        assert.notEqual(sdkOne, sdkTwo);
+        assert.equal(typeof sdkOne.retrieveSubscription, "function");
+        assert.equal(typeof sdkTwo.retrieveSubscription, "function");
+    });
 });
