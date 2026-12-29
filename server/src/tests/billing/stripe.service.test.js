@@ -5,7 +5,8 @@ const Stripe = require("stripe");
 const {
     DEFAULT_STRIPE_API_VERSION,
     createStripeClient,
-    submitUsageMeterEvent
+    submitUsageMeterEvent,
+    verifyStripeWebhookEvent
 } = require("../../services/stripe.service");
 
 const baseStripeTestEnv = {
@@ -933,5 +934,94 @@ describe("Stripe Service — Official SDK & Meter Event Submission", () => {
         assert.notEqual(sdkOne, sdkTwo);
         assert.equal(typeof sdkOne.retrieveSubscription, "function");
         assert.equal(typeof sdkTwo.retrieveSubscription, "function");
+    });
+
+    it("verifies a valid Stripe webhook signature", () => {
+        const secret = "whsec_test_webhook_secret";
+        const rawBody = Buffer.from(JSON.stringify({
+            id: "evt_test_webhook_1",
+            object: "event",
+            type: "customer.subscription.updated"
+        }));
+
+        const signature = Stripe.webhooks.generateTestHeaderString({
+            payload: rawBody,
+            secret
+        });
+
+        const event = verifyStripeWebhookEvent(rawBody, signature, {
+            env: { STRIPE_WEBHOOK_SECRET: secret }
+        });
+
+        assert.equal(event.id, "evt_test_webhook_1");
+        assert.equal(event.type, "customer.subscription.updated");
+    });
+
+    it("rejects webhook verification when signing secret is missing", () => {
+        const rawBody = Buffer.from('{"id":"evt_test"}');
+
+        assert.throws(
+            () => verifyStripeWebhookEvent(rawBody, "t=123,v1=invalid", {
+                env: {}
+            }),
+            (error) => {
+                assert.equal(error.statusCode, 503);
+                assert.equal(error.code, "BILLING_STRIPE_WEBHOOK_NOT_CONFIGURED");
+                return true;
+            }
+        );
+    });
+
+    it("rejects a missing Stripe signature header", () => {
+        const rawBody = Buffer.from('{"id":"evt_test"}');
+
+        assert.throws(
+            () => verifyStripeWebhookEvent(rawBody, "", {
+                env: { STRIPE_WEBHOOK_SECRET: "whsec_test" }
+            }),
+            (error) => {
+                assert.equal(error.statusCode, 400);
+                assert.equal(error.code, "BILLING_STRIPE_WEBHOOK_SIGNATURE_MISSING");
+                return true;
+            }
+        );
+    });
+
+    it("rejects a non-Buffer webhook request body", () => {
+        assert.throws(
+            () => verifyStripeWebhookEvent(
+                '{"id":"evt_test"}',
+                "t=123,v1=invalid",
+                { env: { STRIPE_WEBHOOK_SECRET: "whsec_test" } }
+            ),
+            (error) => {
+                assert.equal(error.statusCode, 400);
+                assert.equal(error.code, "BILLING_STRIPE_WEBHOOK_INVALID_BODY");
+                return true;
+            }
+        );
+    });
+
+    it("rejects an invalid Stripe webhook signature", () => {
+        const rawBody = Buffer.from('{"id":"evt_test"}');
+        const wrongSignature = Stripe.webhooks.generateTestHeaderString({
+            payload: rawBody,
+            secret: "whsec_wrong_secret"
+        });
+
+        assert.throws(
+            () => verifyStripeWebhookEvent(rawBody, wrongSignature, {
+                env: { STRIPE_WEBHOOK_SECRET: "whsec_actual_secret" }
+            }),
+            (error) => {
+                assert.equal(error.statusCode, 400);
+                assert.equal(error.code, "BILLING_STRIPE_WEBHOOK_SIGNATURE_INVALID");
+                assert.equal(
+                    error.message,
+                    "Stripe webhook signature verification failed"
+                );
+                return true;
+            }
+        );
     });
 });

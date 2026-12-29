@@ -91,6 +91,65 @@ const getStripeSecretKey = (envSource = env) => {
     return secretKey;
 };
 
+/**
+ * Verifies a Stripe webhook using the exact raw HTTP request body.
+ * This function deliberately performs no persistence or subscription updates.
+ */
+function verifyStripeWebhookEvent(rawBody, signature, options = {}) {
+    const envSource = options.env || env;
+
+    if (!Buffer.isBuffer(rawBody)) {
+        throw createStripeIntegrationError(
+            400,
+            "BILLING_STRIPE_WEBHOOK_INVALID_BODY",
+            "Stripe webhook requires the raw request body"
+        );
+    }
+
+    if (typeof signature !== "string" || !signature.trim()) {
+        throw createStripeIntegrationError(
+            400,
+            "BILLING_STRIPE_WEBHOOK_SIGNATURE_MISSING",
+            "Stripe webhook signature is required"
+        );
+    }
+
+    const webhookSecret = getEnvValue(envSource, "STRIPE_WEBHOOK_SECRET");
+    if (!webhookSecret) {
+        throw createStripeIntegrationError(
+            503,
+            "BILLING_STRIPE_WEBHOOK_NOT_CONFIGURED",
+            "Stripe webhook signing secret is not configured",
+            {
+                failureType: "permanent",
+                syncErrorCode: "INVALID_CONFIGURATION",
+                syncErrorMessage: "Invalid billing configuration",
+                retryable: false
+            }
+        );
+    }
+
+    try {
+        const tolerance = options.tolerance ?? 300;
+        if (!Number.isInteger(tolerance) || tolerance < 0) {
+            throw new Error("Invalid webhook tolerance");
+        }
+
+        return Stripe.webhooks.constructEvent(
+            rawBody,
+            signature.trim(),
+            webhookSecret,
+            tolerance
+        );
+    } catch {
+        throw createStripeIntegrationError(
+            400,
+            "BILLING_STRIPE_WEBHOOK_SIGNATURE_INVALID",
+            "Stripe webhook signature verification failed"
+        );
+    }
+}
+
 const getStripeMeterEventName = (envSource = env) => {
     const meterEventName = getEnvValue(envSource, "STRIPE_METER_EVENT_NAME");
     if (!meterEventName) {
@@ -925,6 +984,7 @@ module.exports = {
     createStripeClient,
     retrieveSubscription,
     submitUsageMeterEvent,
+    verifyStripeWebhookEvent,
     getStripeSecretKey,
     getStripeMeterEventName,
     assertTrustedRedirectUrl,
