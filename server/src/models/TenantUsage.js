@@ -18,11 +18,17 @@ const tenantUsageSchema = new mongoose.Schema(
         },
 
         metric: {
-            type: String,
-            required: true,
-            enum: VALID_USAGE_METRICS,
-            default: USAGE_METRICS.API_REQUESTS,
-            immutable: true
+        type: String,
+        required: true,
+        enum: VALID_USAGE_METRICS,
+        default: function () {
+            if (this.isNew !== false) {
+                return USAGE_METRICS.API_REQUESTS;
+            }
+
+            return undefined;
+        },
+        immutable: true
         },
 
         quantity: {
