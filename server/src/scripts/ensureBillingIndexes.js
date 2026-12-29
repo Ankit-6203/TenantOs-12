@@ -3,15 +3,26 @@ const assert = require("node:assert/strict");
 
 const connectMasterDatabase = require("../config/database");
 
-const {
-    getTenantUsageModel
-} = require("../utils/billingModels");
-
 const TenantUsageSchema = require("../models/TenantUsage");
-
-const COLLECTION_NAME = "tenant_usage";
+const TenantBillingSchema = require("../models/TenantBilling");
+const UsageSyncLogSchema = require("../models/UsageSyncLog");
 
 const apply = process.argv.includes("--apply");
+
+const definitions = [
+    {
+        name: "tenant_usage",
+        schema: TenantUsageSchema
+    },
+    {
+        name: "tenant_billing",
+        schema: TenantBillingSchema
+    },
+    {
+        name: "usage_sync_logs",
+        schema: UsageSyncLogSchema
+    }
+];
 
 function verifyIndex(actual, keys, options) {
     assert.deepEqual(
@@ -45,16 +56,29 @@ function verifyIndex(actual, keys, options) {
     );
 }
 
-async function checkDuplicates(collection) {
-    const duplicateBatches = await collection.aggregate([
+async function checkDuplicates(collection, keys, options) {
+    if (!options.unique) return;
+
+    const pipeline = [];
+
+    if (options.partialFilterExpression) {
+        pipeline.push({
+            $match: options.partialFilterExpression
+        });
+    }
+
+    const groupKey = {};
+
+    for (const field of Object.keys(keys)) {
+        groupKey[field.replace(/\./g, "_")] = {
+            $ifNull: [`$${field}`, null]
+        };
+    }
+
+    pipeline.push(
         {
             $group: {
-                _id: {
-                    tenantId: "$tenantId",
-                    metric: "$metric",
-                    periodStart: "$periodStart",
-                    periodEnd: "$periodEnd"
-                },
+                _id: groupKey,
                 count: { $sum: 1 }
             }
         },
@@ -64,41 +88,82 @@ async function checkDuplicates(collection) {
             }
         },
         { $limit: 1 }
-    ]).toArray();
+    );
 
-    if (duplicateBatches.length > 0) {
+    const duplicates = await collection
+        .aggregate(pipeline)
+        .toArray();
+
+    if (duplicates.length > 0) {
         throw new Error(
-            "Duplicate usage batches detected. Deployment stopped."
+            `Duplicate records detected for ${options.name}`
         );
     }
 
-    const duplicateStripeEvents = await collection.aggregate([
-        {
-            $match: {
-                stripeEventId: { $type: "string" }
-            }
-        },
-        {
-            $group: {
-                _id: "$stripeEventId",
-                count: { $sum: 1 }
-            }
-        },
-        {
-            $match: {
-                count: { $gt: 1 }
-            }
-        },
-        { $limit: 1 }
-    ]).toArray();
+    console.log("PASS: Duplicate check:", options.name);
+}
 
-    if (duplicateStripeEvents.length > 0) {
-        throw new Error(
-            "Duplicate Stripe event references detected."
+async function inspectCollection(db, definition) {
+    const { name, schema } = definition;
+
+    console.log(`\n===== ${name} =====`);
+
+    const collections = await db.listCollections(
+        { name },
+        { nameOnly: true }
+    ).toArray();
+
+    const exists = collections.length > 0;
+    const collection = db.collection(name);
+    const expected = schema.indexes();
+    const missing = [];
+
+    let existing = [];
+
+    console.log("Collection exists:", exists);
+
+    if (exists) {
+        console.log(
+            "Existing records:",
+            await collection.countDocuments()
         );
+
+        existing = await collection.indexes();
     }
 
-    console.log("PASS: Duplicate preflight checks");
+    for (const [keys, options] of expected) {
+        if (exists) {
+            await checkDuplicates(
+                collection,
+                keys,
+                options
+            );
+        }
+
+        const actual = existing.find(
+            index => index.name === options.name
+        );
+
+        if (actual) {
+            verifyIndex(actual, keys, options);
+
+            console.log("PRESERVE:", options.name);
+        } else {
+            missing.push([keys, options]);
+
+            console.log("MISSING:", options.name);
+        }
+    }
+
+    console.log("Expected indexes:", expected.length);
+    console.log("Missing indexes:", missing.length);
+
+    return {
+        collection,
+        name,
+        expected,
+        missing
+    };
 }
 
 async function main() {
@@ -110,134 +175,84 @@ async function main() {
 
         const connection = await connectMasterDatabase();
 
-        if (connection.name !== "tenantos_master") {
-            throw new Error("Incorrect database connection");
+        if (
+            connection.readyState !== 1 ||
+            connection.name !== "tenantos_master"
+        ) {
+            throw new Error(
+                "Active master database connection required"
+            );
         }
 
-        const TenantUsage = getTenantUsageModel(connection);
+        const plans = [];
 
-        const collections = await connection.db
-            .listCollections(
-                { name: COLLECTION_NAME },
-                { nameOnly: true }
-            )
-            .toArray();
+        // Complete all preflight checks before creating indexes.
+        for (const definition of definitions) {
+            plans.push(
+                await inspectCollection(
+                    connection.db,
+                    definition
+                )
+            );
+        }
 
-        const exists = collections.length > 0;
-
-        console.log(
-            "Collection exists:",
-            exists
+        const totalExpected = plans.reduce(
+            (sum, plan) => sum + plan.expected.length,
+            0
         );
 
-        let existingIndexes = [];
-
-        if (exists) {
-            const collection =
-                connection.db.collection(COLLECTION_NAME);
-
-            console.log(
-                "Existing records:",
-                await collection.countDocuments()
-            );
-
-            await checkDuplicates(collection);
-
-            existingIndexes = await collection.indexes();
-        }
-
-        const expectedIndexes = TenantUsageSchema.indexes();
-
-        const missingIndexes = [];
-
-        for (const [keys, options] of expectedIndexes) {
-            const existing = existingIndexes.find(
-                index => index.name === options.name
-            );
-
-            if (existing) {
-                verifyIndex(existing, keys, options);
-
-                console.log(
-                    "PRESERVE:",
-                    options.name
-                );
-            } else {
-                missingIndexes.push([keys, options]);
-
-                console.log(
-                    "CREATE:",
-                    options.name
-                );
-            }
-        }
-
-        console.log(
-            "\nMissing indexes:",
-            missingIndexes.length
+        const totalMissing = plans.reduce(
+            (sum, plan) => sum + plan.missing.length,
+            0
         );
+
+        console.log("\n===== SUMMARY =====");
+        console.log("Collections:", plans.length);
+        console.log("Expected indexes:", totalExpected);
+        console.log("Missing indexes:", totalMissing);
 
         if (!apply) {
             console.log(
-                "Read-only inspection completed."
-            );
-
-            console.log(
-                "Run with --apply to deploy indexes."
+                "Read-only inspection completed successfully."
             );
 
             return;
         }
 
-        for (const [keys, options] of missingIndexes) {
-            await TenantUsage.collection.createIndex(
-                keys,
-                options
-            );
+        for (const plan of plans) {
+            for (const [keys, options] of plan.missing) {
+                await plan.collection.createIndex(
+                    keys,
+                    options
+                );
 
-            console.log(
-                "CREATED:",
-                options.name
-            );
+                console.log("CREATED:", options.name);
+            }
+
+            const deployed = await plan.collection.indexes();
+
+            for (const [keys, options] of plan.expected) {
+                const actual = deployed.find(
+                    index => index.name === options.name
+                );
+
+                assert.ok(
+                    actual,
+                    `Missing index: ${options.name}`
+                );
+
+                verifyIndex(actual, keys, options);
+
+                console.log("VERIFIED:", options.name);
+            }
         }
 
-        const deployedIndexes = await connection.db
-            .collection(COLLECTION_NAME)
-            .indexes();
-
-        for (const [keys, options] of expectedIndexes) {
-            const actual = deployedIndexes.find(
-                index => index.name === options.name
-            );
-
-            assert.ok(
-                actual,
-                `Missing index: ${options.name}`
-            );
-
-            verifyIndex(actual, keys, options);
-
-            console.log(
-                "PASS:",
-                options.name
-            );
-        }
-
-        console.log("\nDeployment completed successfully");
-
-        console.log(
-            "Verified application indexes:",
-            expectedIndexes.length
-        );
-
-        console.log(
-            "Total MongoDB indexes:",
-            deployedIndexes.length
-        );
+        console.log("\nDeployment completed successfully.");
+        console.log("Verified indexes:", totalExpected);
 
     } catch (error) {
         console.error(
-            "\nDeployment stopped:",
+            "Index operation stopped:",
             error.message
         );
 
