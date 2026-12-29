@@ -57,6 +57,81 @@ const tenantUsageSchema = new mongoose.Schema(
             default: USAGE_SYNC_STATUS.PENDING
         },
 
+        attemptCount: {
+            type: Number,
+            default: 0,
+            min: 0,
+            validate: Number.isSafeInteger
+        },
+
+        idempotencyKey: {
+            type: String,
+            maxlength: 100,
+            match: /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/,
+            default: undefined
+        },
+
+        claimToken: {
+            type: String,
+            default: null
+        },
+
+        workerId: {
+            type: String,
+            default: null
+        },
+
+        leaseExpiresAt: {
+            type: Date,
+            default: null
+        },
+
+        finalizedAt: {
+            type: Date,
+            default: null
+        },
+
+        nextRetryAt: {
+            type: Date,
+            default: null
+        },
+
+        failureType: {
+            type: String,
+            enum: ["retryable", "permanent", "uncertain"],
+            default: undefined
+        },
+
+        lastErrorCode: {
+            type: String,
+            enum: [
+                "NETWORK_ERROR",
+                "RATE_LIMIT",
+                "PROVIDER_ERROR",
+                "INVALID_CONFIGURATION",
+                "DATABASE_ERROR",
+                "LEASE_EXPIRED",
+                "UNKNOWN_OUTCOME"
+            ],
+            default: undefined
+        },
+
+        syncCustomerId: {
+            type: String,
+            match: /^cus_[A-Za-z0-9_-]{3,128}$/,
+            default: undefined
+        },
+
+        syncTimestamp: {
+            type: Date,
+            default: null
+        },
+
+        syncMeterEventName: {
+            type: String,
+            default: undefined
+        },
+
         stripeEventId: {
             type: String,
             trim: true,
