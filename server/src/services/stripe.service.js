@@ -17,6 +17,7 @@ const DEFAULT_STRIPE_API_VERSION = "2024-12-18.acacia";
 const DEFAULT_STRIPE_MAX_NETWORK_RETRIES = 2;
 
 const STRIPE_CUSTOMER_ID_PATTERN = /^cus_[A-Za-z0-9_-]{3,128}$/;
+const STRIPE_SUBSCRIPTION_ID_PATTERN = /^sub_[A-Za-z0-9_-]{3,128}$/;
 const METER_IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 
 const NATIVE_FETCH_REF = globalThis.fetch;
@@ -463,6 +464,28 @@ const resolveStripeSdkInstance = ({ envSource, fetchImpl, stripeSdk }) => {
     return sdk;
 };
 
+const validateSubscriptionId = (subscriptionId) => {
+    if (
+        typeof subscriptionId !== "string" ||
+        !STRIPE_SUBSCRIPTION_ID_PATTERN.test(subscriptionId.trim())
+    ) {
+        throw createStripeIntegrationError(
+            400,
+            "BILLING_VALIDATION_ERROR",
+            "Valid Stripe subscriptionId (sub_...) is required",
+            {
+                failureType: "permanent",
+                syncErrorCode: "INVALID_CONFIGURATION",
+                syncErrorMessage: "Invalid billing configuration",
+                retryable: false,
+                preserveIdentifier: true
+            }
+        );
+    }
+
+    return subscriptionId.trim();
+};
+
 const validateMeterEventInput = ({ customerId, quantity, timestamp, identifier }) => {
     const makeInputError = (message) =>
         createStripeIntegrationError(400, "BILLING_VALIDATION_ERROR", message, {
@@ -802,6 +825,33 @@ function createStripeClient(options = {}) {
             };
         },
 
+        async retrieveSubscription({ subscriptionId } = {}) {
+            const safeSubscriptionId = validateSubscriptionId(subscriptionId);
+            const sdk = getSdk();
+
+            let subscription;
+            try {
+                subscription = await sdk.subscriptions.retrieve(safeSubscriptionId);
+            } catch (error) {
+                throw mapStripeOperationError(error);
+            }
+
+            if (
+                !subscription ||
+                typeof subscription !== "object" ||
+                typeof subscription.id !== "string" ||
+                !subscription.id.trim()
+            ) {
+                throw createStripeIntegrationError(
+                    503,
+                    "BILLING_STRIPE_UNAVAILABLE",
+                    "Invalid subscription response from billing provider"
+                );
+            }
+
+            return subscription;
+        },
+
         async submitUsageMeterEvent({ customerId, quantity, timestamp, identifier }) {
             // Fail fast on missing secret/test-mode or missing STRIPE_METER_EVENT_NAME config
             // without guessing a default meter event name.
@@ -865,10 +915,15 @@ async function submitUsageMeterEvent(params, options = {}) {
     return createStripeClient(options).submitUsageMeterEvent(params);
 }
 
+async function retrieveSubscription(params, options = {}) {
+    return createStripeClient(options).retrieveSubscription(params);
+}
+
 module.exports = {
     DEFAULT_STRIPE_API_VERSION,
     DEFAULT_STRIPE_MAX_NETWORK_RETRIES,
     createStripeClient,
+    retrieveSubscription,
     submitUsageMeterEvent,
     getStripeSecretKey,
     getStripeMeterEventName,
@@ -876,6 +931,7 @@ module.exports = {
     resolveCheckoutUrls,
     resolvePortalReturnUrl,
     encodeStripeFormBody,
+    validateSubscriptionId,
     validateMeterEventInput,
     mapStripeOperationError
 };
