@@ -1,0 +1,44 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const mongoose=require('mongoose');
+const {randomUUID}=require('node:crypto');
+const connect=require('../../../config/database');
+const {getTenantBillingModel}=require('../../../utils/billingModels');
+const w=require('../../../services/webhookStore.service');
+test('Webhook persistence: concurrent claims, transactional lifecycle, retry and recovery',{skip:process.env.RUN_LIVE_BILLING_TESTS!=='1'},async()=>{
+ const conn=await connect();
+ const Event=w.getStripeWebhookEventModel(conn),Billing=getTenantBillingModel(conn);
+ const suffix=randomUUID().replace(/-/g,'');
+ const tenantId='webhook_test_'+suffix, stripeCustomerId='cus_test_'+suffix;
+ const ids=['evt_test_'+suffix+'a','evt_test_'+suffix+'b'];
+ const eventCreated=new Date();
+ const claim=id=>w.claimWebhookEvent(conn,{eventId:id,eventType:'customer.subscription.updated',eventCreated});
+ try{
+  await Billing.create({tenantId,stripeCustomerId});
+  const results=await Promise.all([claim(ids[0]),claim(ids[0])]);
+  assert.equal(results.filter(r=>r.claimed).length,1);
+  const token=results.find(r=>r.claimed).claimToken;
+  assert.equal((await w.markWebhookSucceeded(conn,{eventId:ids[0],claimToken:randomUUID()})).updated,false);
+  const before=await w.findTenantBillingByStripeCustomerId(conn,{stripeCustomerId});
+  assert.equal(before.tenantId,tenantId);
+  const fields={stripeSubscriptionId:'sub_test_'+suffix,subscriptionStatus:'active',billingPeriodStart:new Date('2026-12-01T00:00:00Z'),billingPeriodEnd:new Date('2027-01-01T00:00:00Z')};
+  await assert.rejects(w.markWebhookSucceeded(conn,{eventId:ids[0],claimToken:token,billingUpdate:{tenantId:'wrong_tenant',stripeCustomerId,expectedUpdatedAt:before.updatedAt,fields}}),e=>e.code==='MAPPING_CONFLICT');
+  assert.equal((await Event.findOne({eventId:ids[0]}).lean()).status,'processing');
+  const done=await w.markWebhookSucceeded(conn,{eventId:ids[0],claimToken:token,billingUpdate:{tenantId,stripeCustomerId,expectedUpdatedAt:before.updatedAt,fields}});
+  assert.equal(done.updated,true);assert.equal(done.billing.subscriptionStatus,'active');
+  assert.equal((await claim(ids[0])).reason,'ALREADY_PROCESSED');
+  const first=await claim(ids[1]);
+  await assert.rejects(w.markWebhookSucceeded(conn,{eventId:ids[1],claimToken:first.claimToken,billingUpdate:{tenantId,stripeCustomerId,expectedUpdatedAt:before.updatedAt,fields}}),e=>e.code==='STALE_BILLING_SNAPSHOT');
+  const failed=await w.markWebhookFailed(conn,{eventId:ids[1],claimToken:first.claimToken});
+  assert.equal(failed.updated,true);assert.ok(failed.nextRetryAt);
+  assert.equal((await claim(ids[1])).claimed,false);
+  await Event.updateOne({eventId:ids[1]},{$set:{nextRetryAt:new Date(Date.now()-1000)}});
+  const retry=await claim(ids[1]);assert.equal(retry.attemptCount,2);assert.notEqual(retry.claimToken,first.claimToken);
+  await Event.updateOne({eventId:ids[1]},{$set:{leaseExpiresAt:new Date(Date.now()-1000)}});
+  assert.equal((await w.recoverExpiredWebhookClaims(conn,{eventId:ids[1]})).recovered,1);
+  const recovered=await claim(ids[1]);assert.equal(recovered.attemptCount,3);
+  assert.equal((await w.markWebhookSucceeded(conn,{eventId:ids[1],claimToken:retry.claimToken})).updated,false);
+  assert.equal((await w.markWebhookSucceeded(conn,{eventId:ids[1],claimToken:recovered.claimToken})).updated,true);
+  console.log('PASS: concurrent claims, mapping guard, atomic finalization, stale snapshot, retry and lease recovery');
+ }finally{try{await Event.deleteMany({eventId:{$in:ids}});await Billing.deleteMany({tenantId});}finally{await mongoose.disconnect();}}
+});
