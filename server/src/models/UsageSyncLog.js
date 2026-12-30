@@ -11,7 +11,11 @@ const schema = new mongoose.Schema({
     periodEnd: { type: Date, required: true, immutable: true },
     status: { type: String, required: true, enum: SYNC_LOG_STATUSES, default: "processing" },
     attemptCount: { type: Number, required: true, immutable: true, validate: positiveInteger },
-    idempotencyKey: { ...immutableText, maxlength: 255 },
+    idempotencyKey: {
+        ...immutableText,
+        maxlength: 100,
+        match: /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/
+    },
     claimToken: { ...immutableText, maxlength: 128 },
     stripeEventId: { type: String, trim: true, minlength: 1, default: undefined },
     failureType: { type: String, enum: SYNC_FAILURE_TYPES, default: undefined },
