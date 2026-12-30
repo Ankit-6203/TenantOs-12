@@ -2,8 +2,8 @@
 
 ## 1. Scope & Ownership Boundaries
 
-- **Member 2 owned persistence files (present in `server/src/`, unmodified by Member 1):** [tenantConnectionManager.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/config/tenantConnectionManager.js), [TenantUsage.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/models/TenantUsage.js), [TenantBilling.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/models/TenantBilling.js), [UsageSyncLog.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/models/UsageSyncLog.js), [billingModels.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/utils/billingModels.js), [billing.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/constants/billing.js), and [usageSyncStore.service.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/services/usageSyncStore.service.js).
-- **Member 4 pending integration (not yet present in `server/src/`):** Background usage-sync cron/orchestrator worker, uncertain-outcome reconciliation runner, and `POST /api/webhooks/stripe` HTTP route, controller, and webhook event persistence. (Authentication flows in [token.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/utils/token.js) remain untouched by Member 1.)
+- **Member 2 owned persistence files (present in `server/src/`, unmodified by Member 1):** [tenantConnectionManager.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/config/tenantConnectionManager.js), [TenantUsage.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/models/TenantUsage.js), [TenantBilling.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/models/TenantBilling.js), [UsageSyncLog.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/models/UsageSyncLog.js), [StripeWebhookEvent.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/models/StripeWebhookEvent.js), [billingModels.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/utils/billingModels.js), [billing.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/constants/billing.js), [usageSyncStore.service.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/services/usageSyncStore.service.js), [webhookStore.service.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/services/webhookStore.service.js), and [usageReconciliation.service.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/services/usageReconciliation.service.js).
+- **Integrated Week 4 worker, webhook & shutdown layers (present in `server/src/`):** [usageSyncWorker.service.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/services/usageSyncWorker.service.js), [stripeWebhookController.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/controllers/stripeWebhookController.js), [stripeWebhookRoutes.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/routes/stripeWebhookRoutes.js), raw-body pre-JSON mounting + opt-in scheduler startup (`BILLING_USAGE_SYNC_ENABLED=false` by default) in [server.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/server.js), and ordered draining in [gracefulShutdown.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/utils/gracefulShutdown.js). Authentication flows in [token.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/utils/token.js) remain untouched.
 - **Single centralized Stripe SDK integration:** [stripe.service.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/services/stripe.service.js) uses the official `stripe` Node SDK (`stripe@23.4.0`), pinned API version (`2024-12-18.acacia`), configured `STRIPE_TIMEOUT_MS` (`10000` default) and bounded `STRIPE_MAX_NETWORK_RETRIES` (`2` default, `0..5`), and non-production `sk_test_`/`rk_test_` key enforcement. No second Stripe SDK client is created elsewhere.
 
 ---
@@ -101,10 +101,17 @@ Every rejected call throws a sanitized error with `{ statusCode, code, failureTy
 - **Validation:** Validates `subscriptionId` matches `^sub_[A-Za-z0-9_-]{3,128}$` before calling Stripe (`400 BILLING_VALIDATION_ERROR` / `INVALID_CONFIGURATION` if invalid).
 - **Execution & Return Value:** Calls `getSdk().subscriptions.retrieve(safeSubscriptionId)` (reusing the single configured Stripe SDK pinned to `2024-12-18.acacia`), verifies a valid object with a non-empty string `id` (`503 BILLING_STRIPE_UNAVAILABLE` otherwise), and returns the full Stripe `Subscription` object preserving lifecycle fields (`id`, `object`, `customer`, `status`, `current_period_start`, `current_period_end`, `cancel_at_period_end`, `canceled_at`, `ended_at`, `trial_start`, `trial_end`, `billing_cycle_anchor`, `metadata`, `items`, etc.). Errors are mapped via `mapStripeOperationError()`.
 
-### C. Webhook Signature Verification Helper (`verifyStripeWebhookEvent`)
+### C. Webhook Route & Signature Verification ([stripeWebhookRoutes.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/routes/stripeWebhookRoutes.js), [stripeWebhookController.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/controllers/stripeWebhookController.js))
 
-- **Signature:** `verifyStripeWebhookEvent(rawBody, signature, options)` (`options.tolerance` defaults to `300` seconds).
-- **Behavior:** Requires `Buffer.isBuffer(rawBody)` (`400 BILLING_STRIPE_WEBHOOK_INVALID_BODY`), non-empty `signature` (`400 BILLING_STRIPE_WEBHOOK_SIGNATURE_MISSING`), and configured `STRIPE_WEBHOOK_SECRET` (`503 BILLING_STRIPE_WEBHOOK_NOT_CONFIGURED`). Calls `Stripe.webhooks.constructEvent(...)` and rejects invalid signatures with `400 BILLING_STRIPE_WEBHOOK_SIGNATURE_INVALID`. Performs **no database persistence**; HTTP webhook route/controller and subscription state persistence remain Member 4 work.
+- **Mounted Route:** `POST /api/webhooks/stripe` is mounted in [server.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/server.js) before `express.json()` using `express.raw({ type: "application/json", limit: "1mb" })`, bypassing tenant resolution and user auth and relying on Stripe signature verification.
+- **Verification Helper:** `verifyStripeWebhookEvent(rawBody, signature, options)` (`options.tolerance` defaults to `300` seconds) requires `Buffer.isBuffer(rawBody)` (`400 BILLING_STRIPE_WEBHOOK_INVALID_BODY`), non-empty `signature` (`400 BILLING_STRIPE_WEBHOOK_SIGNATURE_MISSING`), and configured `STRIPE_WEBHOOK_SECRET` (`503 BILLING_STRIPE_WEBHOOK_NOT_CONFIGURED`). Calls `Stripe.webhooks.constructEvent(...)` and rejects invalid signatures with `400 BILLING_STRIPE_WEBHOOK_SIGNATURE_INVALID`.
+- **Supported Event Types:** `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.paid`, and `invoice.payment_failed`. Claims via [webhookStore.service.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/services/webhookStore.service.js), resolves customer mapping strictly from persisted `TenantBilling`, retrieves authoritative subscription state via `retrieveSubscription()`, and finalizes atomically via `markWebhookSucceeded()` / `markWebhookFailed()`.
+
+### D. Scheduler Configuration ([env.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/config/env.js))
+
+- `BILLING_USAGE_SYNC_ENABLED` — opt-in boolean (`"true"`/`"false"`, defaults to `false`).
+- `BILLING_USAGE_SYNC_INTERVAL_MS` — integer `5000..3600000` (default `60000`).
+- `BILLING_USAGE_SYNC_BATCH_SIZE` — integer `1..500` (default `50`).
 
 ---
 
@@ -186,16 +193,22 @@ for (const record of candidates) {
 }
 ```
 
-### Member 4 Pending Work (Not Yet Implemented)
+### Implemented Worker & Webhook Architecture ([week-4-worker-webhook-integration.md](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/docs/week-4-worker-webhook-integration.md))
 
-1. Scheduled usage-sync worker/cron orchestrator invoking `usageSyncStore.service.js` + `submitUsageMeterEvent()` with graceful shutdown integration.
-2. Uncertain-outcome reconciliation workflow/ops process before any manual/verified resubmission (reusing `idempotencyKey`).
-3. Stripe webhook HTTP endpoint (`POST /api/webhooks/stripe` capturing raw request `Buffer`), calling `verifyStripeWebhookEvent()`, updating `TenantBilling` subscription fields (using `retrieveSubscription()` where needed), and storing webhook idempotency records.
+[usageSyncWorker.service.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/services/usageSyncWorker.service.js) orchestrates lease recovery (`recoverExpiredClaims`, `recoverExpiredWebhookClaims`), eligible batch retrieval (`getEligibleUsageRecords`), atomic claiming (`claimUsageRecord`), untouched payload submission (`submitUsageMeterEvent(claim.payload)`), database finalization (`markUsageSynced`, `markUsageFailed`), post-acceptance failure protection, and `reconcileVerifiedAcceptedUsage()` (bridging independently verified Stripe acceptance evidence to `reconcileAcceptedUsage()`).
+
+### Remaining Deployment / External Prerequisites
+
+1. Deploy master billing & webhook unique/queue indexes on MongoDB Atlas via [ensureBillingIndexes.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/scripts/ensureBillingIndexes.js) and [ensureWebhookIndexes.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/scripts/ensureWebhookIndexes.js).
+2. Establish operator reconciliation runbooks for `uncertain` (`NETWORK_ERROR`, `UNKNOWN_OUTCOME`, `LEASE_EXPIRED`, `DATABASE_ERROR`) usage records and permanent/exhausted webhook deliveries.
+3. Verify end-to-end against live MongoDB Atlas (`RUN_LIVE_BILLING_TESTS=1`) and live Stripe test-mode webhooks/meters before enabling `BILLING_USAGE_SYNC_ENABLED=true`.
 
 ---
 
 ## 6. Test Commands & Verification Boundary
 
+- **Usage sync worker tests (mocked DB & Stripe):** `cd server; npm run test:usage-sync-worker`
+- **Stripe webhook controller & raw-body route tests (mocked DB & Stripe):** `cd server; npm run test:webhook-controller`
 - **Stripe SDK, meter event, subscription retrieval & webhook signature unit tests:** `cd server; npm run test:stripe`
 - **Billing routes, store & aggregation tests:** `cd server; npm run test:billing`
 - **Usage tracking middleware & recording tests:** `cd server; npm run test:usage`

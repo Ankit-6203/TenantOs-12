@@ -1,4 +1,4 @@
-﻿const {
+const {
     installGracefulShutdown
 } = require("./utils/gracefulShutdown");
 const express = require("express");
@@ -12,8 +12,10 @@ const connectMasterDatabase = require("./config/database");
 require("./models/Tenant");
 
 const apiRoutes = require("./routes");
+const stripeWebhookRoutes = require("./routes/stripeWebhookRoutes");
 const notFound = require("./middleware/notFound");
 const errorHandler = require("./middleware/errorHandler");
+const { createUsageSyncWorker } = require("./services/usageSyncWorker.service");
 const { redactSensitiveText } = require("./utils/redact");
 
 const app = express();
@@ -80,6 +82,10 @@ app.use(
     })
 );
 
+// Mount raw-body Stripe webhook route BEFORE global express.json() so Stripe
+// signature verification receives the exact unmodified raw Buffer payload.
+app.use("/api/webhooks/stripe", stripeWebhookRoutes);
+
 app.use(express.json());
 
 app.use("/api", apiRoutes);
@@ -93,10 +99,22 @@ const startServer = async () => {
         await connectMasterDatabase();
 
         const server = app.listen(env.PORT, () => {
-    console.log(`Server running on port ${env.PORT}`);
-});
+            console.log(`Server running on port ${env.PORT}`);
+        });
 
-installGracefulShutdown(server);
+        const usageSyncWorker = env.BILLING_USAGE_SYNC_ENABLED
+            ? createUsageSyncWorker({ env })
+            : null;
+
+        if (usageSyncWorker) {
+            usageSyncWorker.start();
+            console.log("Billing usage sync scheduler started", {
+                intervalMs: env.BILLING_USAGE_SYNC_INTERVAL_MS,
+                batchSize: env.BILLING_USAGE_SYNC_BATCH_SIZE
+            });
+        }
+
+        installGracefulShutdown(server, { usageSyncWorker });
 
         return server;
     } catch (error) {

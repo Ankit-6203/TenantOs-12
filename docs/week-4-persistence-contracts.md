@@ -32,3 +32,8 @@ Errors: input and mapping errors carry `.code` (INVALID_EVENT, INVALID_CUSTOMER,
 ## Verification
 
 Run existing regression tests, index preflight/apply/verify, and opt-in live tests `webhookStore.live.test.js` and `usageReconciliation.live.test.js` with RUN_LIVE_BILLING_TESTS=1. These are synthetic fixture checks only; do not claim real Stripe end-to-end verification. No changes to teammate Stripe service or orchestration.
+
+## Integrated Backend Consumers (Week 4)
+
+- **Usage Sync Worker:** [usageSyncWorker.service.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/services/usageSyncWorker.service.js) consumes `recoverExpiredClaims`, `recoverExpiredWebhookClaims`, `getEligibleUsageRecords`, `claimUsageRecord`, `markUsageSynced`, `markUsageFailed`, and `reconcileVerifiedAcceptedUsage` -> `reconcileAcceptedUsage`. Background scheduling in [server.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/server.js) stays disabled by default (`BILLING_USAGE_SYNC_ENABLED=false`).
+- **Stripe Webhook Endpoint (`POST /api/webhooks/stripe`):** [stripeWebhookRoutes.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/routes/stripeWebhookRoutes.js) + [stripeWebhookController.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/controllers/stripeWebhookController.js) verify raw webhook signatures and consume `claimWebhookEvent`, `findTenantBillingByStripeCustomerId`, `markWebhookSucceeded`, and `markWebhookFailed`. See [week-4-worker-webhook-integration.md](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/docs/week-4-worker-webhook-integration.md) for the full lifecycle flow.

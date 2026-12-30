@@ -789,9 +789,12 @@ describe("Week 4 Phase 2: Usage Tracking Middleware & Mounted Routes", () => {
         });
         assert.equal(validInviteAccept.status, 201);
 
-        // 13. Unmatched webhook route -> 404
+        // 13. Unmatched route -> 404 & mounted Stripe webhook route excludes unauthenticated traffic
+        const unmatched = await requestJson(baseUrl, "/api/nonexistent-phase2-route", { method: "POST" });
+        assert.equal(unmatched.status, 404);
+
         const webhook = await requestJson(baseUrl, "/api/webhooks/stripe", { method: "POST" });
-        assert.equal(webhook.status, 404);
+        assert.equal(webhook.status, 400);
 
         assert.equal(usageRecords.length, 0);
     });

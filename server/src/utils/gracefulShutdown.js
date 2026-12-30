@@ -1,4 +1,3 @@
-
 const mongoose = require("mongoose");
 
 const {
@@ -8,30 +7,46 @@ const {
     drainPendingUsageWrites
 } = require("../middleware/trackBillableUsage");
 
-const installGracefulShutdown = (server) => {
+/**
+ * Builds a deterministic graceful shutdown handler without binding process
+ * signal listeners so shutdown sequencing can be tested directly.
+ */
+const createGracefulShutdownHandler = (server, options = {}) => {
+    const closeTenantPools = options.closeAllTenantConnections || closeAllTenantConnections;
+    const drainUsage = options.drainPendingUsageWrites || drainPendingUsageWrites;
+    const disconnectMaster = options.disconnectMaster || (() => mongoose.disconnect());
+    const usageSyncWorker = options.usageSyncWorker || null;
+    const exit = options.exit || ((code) => process.exit(code));
+    const logger = options.logger || console;
+    const timeoutMs = options.timeoutMs ?? 30000;
+
     let shuttingDown = false;
 
-    const shutdown = async (signal) => {
+    return async (signal) => {
         if (shuttingDown) {
             return;
         }
 
         shuttingDown = true;
 
-        console.log(`Received ${signal}. Starting shutdown.`);
+        logger.log(`Received ${signal}. Starting shutdown.`);
 
         const timeout = setTimeout(() => {
-            console.error("Graceful shutdown timed out");
+            logger.error("Graceful shutdown timed out");
 
             // Emergency termination only if graceful
             // request draining or cleanup cannot finish.
-            process.exit(1);
-        }, 30000);
+            exit(1);
+        }, timeoutMs);
+
+        if (typeof timeout.unref === "function") {
+            timeout.unref();
+        }
 
         try {
-            // Stop accepting new requests and wait
-            // for active HTTP requests to complete.
-            await new Promise((resolve, reject) => {
+            // Stop accepting new HTTP requests and immediately halt/drain the
+            // usage sync scheduler before draining DB writes or disconnecting pools.
+            const serverClosePromise = new Promise((resolve, reject) => {
                 server.close((error) => {
                     if (error) {
                         reject(error);
@@ -41,43 +56,67 @@ const installGracefulShutdown = (server) => {
                 });
             });
 
-            console.log("HTTP server drained");
+            const workerStopPromise =
+                usageSyncWorker && typeof usageSyncWorker.stop === "function"
+                    ? usageSyncWorker.stop()
+                    : Promise.resolve({ drained: true, inFlightWaited: false });
 
-            const usageDrain = await drainPendingUsageWrites();
-            if (usageDrain.timedOut) {
-                console.warn("Usage tracking drain timed out with pending writes:", usageDrain.remaining);
+            const [, workerDrain] = await Promise.all([
+                serverClosePromise,
+                workerStopPromise
+            ]);
+
+            logger.log("HTTP server drained");
+
+            if (workerDrain?.inFlightWaited) {
+                if (workerDrain.timedOut) {
+                    logger.warn("Usage sync worker drain timed out");
+                } else {
+                    logger.log("Usage sync worker drained");
+                }
             }
 
-            await closeAllTenantConnections();
+            const usageDrain = await drainUsage();
+            if (usageDrain.timedOut) {
+                logger.warn("Usage tracking drain timed out with pending writes:", usageDrain.remaining);
+            }
 
-            console.log("Tenant database connections closed");
+            await closeTenantPools();
 
-            await mongoose.disconnect();
+            logger.log("Tenant database connections closed");
 
-            console.log("Master database connection closed");
+            await disconnectMaster();
+
+            logger.log("Master database connection closed");
 
             clearTimeout(timeout);
 
-            console.log("Graceful shutdown completed");
+            logger.log("Graceful shutdown completed");
 
-            process.exit(0);
-
+            exit(0);
         } catch (error) {
             clearTimeout(timeout);
 
-            console.error(
+            logger.error(
                 "Graceful shutdown failed:",
-                error.code || error.name
+                error?.code || error?.name || "UNKNOWN_ERROR"
             );
 
-            process.exit(1);
+            exit(1);
         }
     };
+};
+
+const installGracefulShutdown = (server, options = {}) => {
+    const shutdown = createGracefulShutdownHandler(server, options);
 
     process.on("SIGINT", () => shutdown("SIGINT"));
     process.on("SIGTERM", () => shutdown("SIGTERM"));
+
+    return shutdown;
 };
 
 module.exports = {
+    createGracefulShutdownHandler,
     installGracefulShutdown
 };

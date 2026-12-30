@@ -23,8 +23,9 @@ Document the reconciled Week 4 Stripe Billing and usage-synchronization architec
 | Tenant billing store | `findTenantBillingByTenantId()` & `ensureTenantStripeCustomer()` in [tenantBillingStore.service.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/services/tenantBillingStore.service.js) | Implemented (Member 1) |
 | Stripe SDK client & meter events | `createStripeClient()` (`stripe@23.4.0`, API `2024-12-18.acacia`), `submitUsageMeterEvent()`, `retrieveSubscription()`, `verifyStripeWebhookEvent()` in [stripe.service.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/services/stripe.service.js) | Implemented (Member 1 / PR #84) |
 | Atomic claim, finalization & lease recovery | `getEligibleUsageRecords()`, `claimUsageRecord()`, `markUsageSynced()`, `markUsageFailed()`, `recoverExpiredClaims()` in [usageSyncStore.service.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/services/usageSyncStore.service.js) | Implemented (Member 2 / PR #83) |
-| Usage sync worker & scheduler | Scheduled cron/worker orchestrating claim -> Stripe meter event -> finalization -> backoff/recovery | **Pending (Member 4)** |
-| Stripe webhook route & persistence | Express raw-body `POST /api/webhooks/stripe` handler calling `verifyStripeWebhookEvent()` and persisting webhook/subscription state | **Pending (Member 4)** |
+| Usage sync worker & scheduler | `createUsageSyncWorker()`, `reconcileVerifiedAcceptedUsage()`, opt-in scheduler startup (`BILLING_USAGE_SYNC_ENABLED=false`), and graceful shutdown drain in [usageSyncWorker.service.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/services/usageSyncWorker.service.js), [server.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/server.js), and [gracefulShutdown.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/utils/gracefulShutdown.js) | Implemented |
+| Stripe webhook route, controller & persistence | Raw-body `POST /api/webhooks/stripe` in [stripeWebhookRoutes.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/routes/stripeWebhookRoutes.js), [stripeWebhookController.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/controllers/stripeWebhookController.js), [StripeWebhookEvent.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/models/StripeWebhookEvent.js), and [webhookStore.service.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/services/webhookStore.service.js) | Implemented |
+| Accepted-usage reconciliation helper | `reconcileAcceptedUsage()` in [usageReconciliation.service.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/services/usageReconciliation.service.js) bridged via `reconcileVerifiedAcceptedUsage()` | Implemented |
 
 ---
 
@@ -71,35 +72,30 @@ Document the reconciled Week 4 Stripe Billing and usage-synchronization architec
 - `markUsageFailed(connection, { usageRecordId, claimToken, failureType, errorCode })` -> `{ updated: true, syncStatus: "failed", attemptCount, idempotencyKey, nextRetryAt, reconciliationRequired }` (`nextRetryAt` uses `60000 * 2^(attemptCount - 1)` ms only for `retryable` with `attemptCount < 5`; `null` for `uncertain` and `permanent`; `reconciliationRequired: true` for `uncertain`), or `{ updated: false, reason: "STALE_OR_INVALID_CLAIM" }`.
 - `recoverExpiredClaims(connection, { limit = 100, usageRecordId } = {})` -> `{ inspected, recovered, reconciliationRequired }` marking expired `processing` leases as `failureType: "uncertain"`, `errorCode: "LEASE_EXPIRED"`.
 
-> See [server/docs/billing-api.md](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/docs/billing-api.md#L118-L215) for the full `claimUsageRecord()` + `submitUsageMeterEvent()` worker integration example.
+> See [week-4-worker-webhook-integration.md](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/docs/week-4-worker-webhook-integration.md) and [server/docs/billing-api.md](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/docs/billing-api.md) for the integrated worker, reconciliation, and webhook lifecycle contracts.
 
 ---
 
-## 5. Remaining Integration Work (Member 4)
+## 5. Remaining Integration & Operational Prerequisites
 
-### 1. Usage Sync Worker & Scheduler
+### 1. Atlas Index Deployment & Live Integration Verification
 
-**Owner:** Member 4
+- Deploy billing and webhook indexes in `tenantos_master` via [ensureBillingIndexes.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/scripts/ensureBillingIndexes.js) and [ensureWebhookIndexes.js](file:///c:/Users/kkaay/OneDrive/Desktop/TenantOs-12/server/src/scripts/ensureWebhookIndexes.js).
+- Execute live MongoDB transactional fixture tests (`usageSyncStore.live.test.js`, `webhookStore.live.test.js`, `usageReconciliation.live.test.js`) with `RUN_LIVE_BILLING_TESTS=1` before enabling `BILLING_USAGE_SYNC_ENABLED=true`.
 
-No dedicated usage-sync worker or cron scheduler exists under `server/src/`. Member 4 must coordinate:
+### 2. Operator Reconciliation & Live Stripe Webhook Verification
 
-1. Calling `recoverExpiredClaims()` and `getEligibleUsageRecords()` on `tenantos_master`.
-2. Atomically claiming batches via `claimUsageRecord(connection, { usageRecordId, workerId, meterEventName: getStripeMeterEventName() })`.
-3. Passing `claim.payload` directly into `submitUsageMeterEvent(claim.payload)`.
-4. Calling `markUsageSynced()` on acceptance (`stripeEventId: result.identifier`) or `markUsageFailed()` on error (`failureType: err.failureType`, `errorCode: err.syncErrorCode`).
-5. Leaving `uncertain` and `permanent` failures unretried automatically (`nextRetryAt: null`) and reconciling `uncertain` records before any manual/verified resubmission using the preserved `idempotencyKey`.
-6. Tying scheduler startup and draining into server startup and graceful shutdown without depending on end-user auth sessions.
-
-### 2. Stripe Webhook Route, Persistence & Subscription Sync
-
-**Owner:** Member 4
-
-No Stripe webhook route or subscription persistence handler exists under `server/src/`. Member 4 must add raw-body middleware for `POST /api/webhooks/stripe`, invoke `verifyStripeWebhookEvent(rawBody, signature)`, ensure idempotent event handling, and synchronize `TenantBilling` subscription state (calling `retrieveSubscription({ subscriptionId })` when full Stripe lifecycle fields are needed).
+- Confirm operational workflow for manually/independently verifying `uncertain` usage outcomes before invoking `reconcileVerifiedAcceptedUsage()`.
+- Verify live Stripe test-mode webhook delivery against `POST /api/webhooks/stripe` with `STRIPE_WEBHOOK_SECRET` and `STRIPE_METER_EVENT_NAME=tenantos_api_requests`.
 
 ---
 
 ## 6. Verification & Test Commands
 
+- **Usage sync worker tests (mocked):**
+  `cd server; npm run test:usage-sync-worker`
+- **Stripe webhook controller & raw-body route tests (mocked):**
+  `cd server; npm run test:webhook-controller`
 - **Stripe SDK, meter events, subscription retrieval & webhook signature verification (mocked):**
   `cd server; npm run test:stripe`
 - **Billing aggregation, store & route integration (mocked):**
