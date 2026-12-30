@@ -7,6 +7,14 @@ const helmet = require("helmet");
 
 const env = require("./config/env");
 const connectMasterDatabase = require("./config/database");
+const {
+    createUsageSyncWorker
+} = require("./services/usageSyncWorker.service");
+
+const {
+    getStripeSecretKey,
+    getStripeMeterEventName
+} = require("./services/stripe.service");
 
 // Register the Tenant model
 require("./models/Tenant");
@@ -90,13 +98,30 @@ app.use(errorHandler);
 
 const startServer = async () => {
     try {
-        await connectMasterDatabase();
+        if (env.USAGE_SYNC_WORKER_ENABLED) {
+            getStripeSecretKey();
+            getStripeMeterEventName();
+        }
+
+        const connection = await connectMasterDatabase();
+
+        let usageSyncWorker = null;
+
+        if (env.USAGE_SYNC_WORKER_ENABLED) {
+            usageSyncWorker = createUsageSyncWorker({ connection });
+        } else {
+            console.log("Usage sync worker is disabled by configuration");
+        }
 
         const server = app.listen(env.PORT, () => {
-    console.log(`Server running on port ${env.PORT}`);
-});
+            console.log(`Server running on port ${env.PORT}`);
+        });
 
-installGracefulShutdown(server);
+        installGracefulShutdown(server, { usageSyncWorker });
+
+        if (usageSyncWorker) {
+            usageSyncWorker.start();
+        }
 
         return server;
     } catch (error) {

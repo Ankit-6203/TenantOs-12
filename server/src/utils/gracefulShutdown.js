@@ -1,77 +1,102 @@
-
 const mongoose = require("mongoose");
 
 const {
     closeAllTenantConnections
 } = require("../config/tenantConnectionManager");
+
 const {
     drainPendingUsageWrites
 } = require("../middleware/trackBillableUsage");
 
-const installGracefulShutdown = (server) => {
+const installGracefulShutdown = (
+    server,
+    { usageSyncWorker = null } = {}
+) => {
     let shuttingDown = false;
 
     const shutdown = async (signal) => {
-        if (shuttingDown) {
-            return;
-        }
+        if (shuttingDown) return;
 
         shuttingDown = true;
 
-        console.log(`Received ${signal}. Starting shutdown.`);
+        console.log(`Received ${signal}. Starting graceful shutdown...`);
+
+        let hasErrors = false;
 
         const timeout = setTimeout(() => {
             console.error("Graceful shutdown timed out");
-
-            // Emergency termination only if graceful
-            // request draining or cleanup cannot finish.
             process.exit(1);
         }, 30000);
 
+        const runStep = async (name, operation) => {
+            try {
+                await operation();
+                console.log(`${name} completed`);
+            } catch (error) {
+                hasErrors = true;
+
+                console.error(
+                    `${name} failed:`,
+                    error.code || error.name || "UNKNOWN_ERROR"
+                );
+            }
+        };
+
         try {
-            // Stop accepting new requests and wait
-            // for active HTTP requests to complete.
-            await new Promise((resolve, reject) => {
-                server.close((error) => {
-                    if (error) {
-                        reject(error);
-                    } else {
+            // 1. Stop accepting requests and drain HTTP connections.
+            await runStep("HTTP server drain", () => (
+                new Promise((resolve, reject) => {
+                    server.close((error) => {
+                        if (error) {
+                            reject(error);
+                            return;
+                        }
+
                         resolve();
-                    }
-                });
-            });
+                    });
+                })
+            ));
 
-            console.log("HTTP server drained");
-
-            const usageDrain = await drainPendingUsageWrites();
-            if (usageDrain.timedOut) {
-                console.warn("Usage tracking drain timed out with pending writes:", usageDrain.remaining);
+            // 2. Stop worker and wait for its active cycle.
+            if (usageSyncWorker) {
+                await runStep("Usage sync worker stop", () => (
+                    usageSyncWorker.stop()
+                ));
             }
 
-            await closeAllTenantConnections();
+            // 3. Drain pending usage writes.
+            await runStep("Pending usage writes drain", async () => {
+                const result = await drainPendingUsageWrites();
 
-            console.log("Tenant database connections closed");
+                if (result?.timedOut) {
+                    hasErrors = true;
+                    console.warn("Pending usage writes drain timed out");
+                }
+            });
 
-            await mongoose.disconnect();
+            // 4. Close tenant connections.
+            await runStep("Tenant connections close", () => (
+                closeAllTenantConnections()
+            ));
 
-            console.log("Master database connection closed");
-
+            // 5. Always attempt master MongoDB disconnect.
+            await runStep("Master MongoDB disconnect", () => (
+                mongoose.disconnect()
+            ));
+        } finally {
             clearTimeout(timeout);
-
-            console.log("Graceful shutdown completed");
-
-            process.exit(0);
-
-        } catch (error) {
-            clearTimeout(timeout);
-
-            console.error(
-                "Graceful shutdown failed:",
-                error.code || error.name
-            );
-
-            process.exit(1);
         }
+
+        if (hasErrors) {
+            console.error(
+                "Graceful shutdown completed with errors"
+            );
+            process.exit(1);
+            return;
+        }
+
+        console.log("Graceful shutdown completed");
+        process.exit(0);
     };
 
     process.on("SIGINT", () => shutdown("SIGINT"));
