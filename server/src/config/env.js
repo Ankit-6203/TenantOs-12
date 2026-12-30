@@ -54,6 +54,21 @@ const readInteger = (name, defaultValue, min, max) => {
 };
 
 
+const readBoolean = (name, defaultValue = false) => {
+    const rawValue = process.env[name];
+
+    if (rawValue === undefined) {
+        return defaultValue;
+    }
+
+    const normalized = rawValue.trim().toLowerCase();
+
+    if (normalized === "true") return true;
+    if (normalized === "false") return false;
+
+    throw new Error(`Invalid ${name}: expected true or false`);
+};
+
 const env = {
     PORT: Number(process.env.PORT) || 5000,
     NODE_ENV,
@@ -65,6 +80,7 @@ const env = {
     JWT_ACCESS_SECRET: process.env.JWT_ACCESS_SECRET || "",
     JWT_ACCESS_EXPIRES_IN: process.env.JWT_ACCESS_EXPIRES_IN || "15m",
 
+    USAGE_SYNC_WORKER_ENABLED: readBoolean("USAGE_SYNC_WORKER_ENABLED", false),
     STRIPE_SECRET_KEY: (process.env.STRIPE_SECRET_KEY || "").trim(),
     STRIPE_WEBHOOK_SECRET: (process.env.STRIPE_WEBHOOK_SECRET || "").trim(),
     STRIPE_SUCCESS_URL: (process.env.STRIPE_SUCCESS_URL || "").trim(),
