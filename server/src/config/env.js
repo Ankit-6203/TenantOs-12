@@ -66,6 +66,7 @@ const env = {
     JWT_ACCESS_EXPIRES_IN: process.env.JWT_ACCESS_EXPIRES_IN || "15m",
 
     STRIPE_SECRET_KEY: (process.env.STRIPE_SECRET_KEY || "").trim(),
+    STRIPE_WEBHOOK_SECRET: (process.env.STRIPE_WEBHOOK_SECRET || "").trim(),
     STRIPE_SUCCESS_URL: (process.env.STRIPE_SUCCESS_URL || "").trim(),
     STRIPE_CANCEL_URL: (process.env.STRIPE_CANCEL_URL || "").trim(),
     STRIPE_PORTAL_RETURN_URL: (process.env.STRIPE_PORTAL_RETURN_URL || "").trim(),
